@@ -33,6 +33,9 @@ int       dvdglue_fstat(int fd, struct stat *st);
 #define open   dvdglue_open
 #define close  dvdglue_close
 #define lseek  dvdglue_lseek
+#define lseek64 dvdglue_lseek
+#define open64 dvdglue_open
+#define off64_t long long
 #define read   dvdglue_read
 #define readv  dvdglue_readv
 #define ioctl  dvdglue_ioctl
