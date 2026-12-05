@@ -28,7 +28,7 @@ jobs:
           which ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
           mkdir -p testvid
           ffmpeg -loglevel error -f lavfi -i testsrc2=size=1280x720:rate=25 -f lavfi -i sine=frequency=440 -t 300 \
-            -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest testvid/test.mp4
+            -c:v mpeg2video -b:v 4M -c:a ac3 -f vob -shortest testvid/test.vob
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 30
@@ -51,7 +51,7 @@ jobs:
             sleep 2
             adb exec-out screencap -p > shots/3_title_focused.png
             adb shell am force-stop com.cruyfford.discplayer
-            adb shell am start -n com.cruyfford.discplayer/.MainActivity --ez demo true --es play_url "http://10.0.2.2:8000/test.mp4"
+            adb shell am start -n com.cruyfford.discplayer/.MainActivity --ez demo true --es play_url "http://10.0.2.2:8000/test.vob"
             sleep 15
             adb shell input keyevent KEYCODE_DPAD_DOWN
             sleep 2
