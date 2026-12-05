@@ -23,6 +23,12 @@ jobs:
       - name: Build (with x86_64 for the emulator)
         env: { EXTRA_ABI: x86_64 }
         run: gradle --no-daemon assembleRelease
+      - name: Test video for the player screenshots
+        run: |
+          which ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+          mkdir -p testvid
+          ffmpeg -loglevel error -f lavfi -i testsrc2=size=1280x720:rate=25 -f lavfi -i sine=frequency=440 -t 300 \
+            -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest testvid/test.mp4
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 30
@@ -32,6 +38,7 @@ jobs:
           disable-animations: true
           script: |
             mkdir -p shots
+            (cd testvid && nohup python3 -m http.server 8000 >/dev/null 2>&1 &)
             adb install -r app/build/outputs/apk/release/*.apk
             adb shell am start -n com.cruyfford.discplayer/.MainActivity
             sleep 8
@@ -44,8 +51,8 @@ jobs:
             sleep 2
             adb exec-out screencap -p > shots/3_title_focused.png
             adb shell am force-stop com.cruyfford.discplayer
-            adb shell am start -n com.cruyfford.discplayer/.MainActivity --ez demo true --es play_url "https://download.blender.org/peach/bigbuckbunny_movies/BigBuckBunny_320x180.mp4"
-            sleep 25
+            adb shell am start -n com.cruyfford.discplayer/.MainActivity --ez demo true --es play_url "http://10.0.2.2:8000/test.mp4"
+            sleep 15
             adb shell input keyevent KEYCODE_DPAD_DOWN
             sleep 2
             adb exec-out screencap -p > shots/5_player.png
