@@ -54,6 +54,21 @@ object DiscSession {
     }
     private val lock = Any()
 
+    /** Set by the server when the drive keeps refusing the film's sectors. */
+    @Volatile var playError: String? = null
+
+    fun refusalReason(): String {
+        val r = rpc
+        val disc = discRegions.joinToString("، ").ifBlank { "؟" }
+        return if (regionProblem)
+            "منطقة القارئ (${if (r?.unset == true) "غير مضبوطة" else r?.region}) ما تطابق منطقة القرص ($disc).\n\n" +
+                "قارئات DVD ترفض تقرأ الأفلام المحمية من منطقة ثانية. الحل: ارجع واضغط \"ضبط المنطقة\" على منطقة القرص " +
+                "(تغيير المنطقة محدود: باقي ${r?.changesLeft ?: "?"} مرات)."
+        else
+            "القارئ ما قدر يقرأ أجزاء الفيلم (منطقة القارئ ${r?.region ?: "؟"}، القرص $disc).\n\n" +
+                "جرّب: كهرباء أقوى للقارئ (وصّل الرأس الثاني أو هب فيه شاحن)، ونظّف القرص، ثم أعد المحاولة."
+    }
+
     val ready get() = scsi != null && titles.isNotEmpty() && server != null
 
     fun read(lba: Long, count: Int, out: ByteArray, keyStart: Int = -1): Int =

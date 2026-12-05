@@ -49,6 +49,7 @@ class MainActivity : Activity() {
 
     private lateinit var bgImage: ImageView
     private lateinit var driveChip: TextView
+    private lateinit var regionChip: TextView
 
     private lateinit var statusPanel: LinearLayout
     private lateinit var statusIcon: TextView
@@ -176,6 +177,8 @@ class MainActivity : Activity() {
         top.addView(Ui.text(c, "مشغّل الأقراص", 20f, bold = true).apply { setPadding(dp(12), 0, dp(16), 0) })
         driveChip = chip("لا يوجد قارئ", 0x1FFFFFFF, Ui.SUB)
         top.addView(driveChip)
+        regionChip = chip("", 0x1FFFFFFF, Ui.SUB).apply { visibility = View.GONE }
+        top.addView(regionChip, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(10) })
         top.addView(View(c), LinearLayout.LayoutParams(0, 1, 1f))
         top.addView(pill("🛠  تشخيص", 1) { startActivity(Intent(this, DiagActivity::class.java)) }.apply {
             textSize = 14f; setPadding(dp(18), dp(8), dp(18), dp(8))
@@ -272,6 +275,13 @@ class MainActivity : Activity() {
         val s = DiscSession.scsi
         driveChip.text = if (s != null) "●  ${s.vendor} ${s.product}".trim() else "لا يوجد قارئ"
         driveChip.setTextColor(if (s != null) 0xFF7BE0A0.toInt() else Ui.SUB)
+        val r = DiscSession.rpc
+        if (s != null && r != null && r.rpc2) {
+            val disc = DiscSession.discRegions.let { if (it.isEmpty() || it.size >= 8) "كل المناطق" else it.joinToString("، ") }
+            regionChip.text = "🌍  منطقة القارئ: ${if (r.unset) "غير مضبوطة" else r.region}  ·  القرص: $disc"
+            regionChip.setTextColor(if (DiscSession.regionProblem) Ui.GOLD else Ui.SUB)
+            regionChip.visibility = View.VISIBLE
+        } else regionChip.visibility = View.GONE
     }
 
     private fun showNoDrive() =

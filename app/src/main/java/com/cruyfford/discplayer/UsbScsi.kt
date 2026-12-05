@@ -186,15 +186,25 @@ class UsbScsi private constructor(
         while (done < count) {
             val n = minOf(READ_BATCH, count - done)
             if (badChunks.contains(lba + done)) {
+                consecutiveSkips++
                 java.util.Arrays.fill(out, done * 2048, (done + n) * 2048, 0); done += n; continue
             }
-            if (read10(lba + done, n, out, done * 2048)) { done += n; continue }
+            if (read10(lba + done, n, out, done * 2048)) { consecutiveSkips = 0; done += n; continue }
             if (sense.all { it == 0 } && ++transportErrors >= 3) return if (done > 0) done else -1
+            // Hardware timeout (4/3E) or copy protection refusal (5/6F): retrying only wastes a minute.
+            val hopeless = (sense[0] == 4 && sense[1] == 0x3E) || (sense[0] == 5 && sense[1] == 0x6F) || sense.all { it == 0 }
             DLog.readErrors++
             DLog.add("read ${lba + done} x$n failed: ${senseText()}")
-            if (!read10(lba + done, n, out, done * 2048)) {
+            if (!stateLogged) {
+                stateLogged = true
+                val err = senseText()
+                DLog.add("drive state: ASF=${asf()} ${rpcState() ?: "no RPC"} disc regions=${discRegions()}")
+                DLog.add("(first error was $err)")
+            }
+            if (hopeless || !read10(lba + done, n, out, done * 2048)) {
                 // Damaged or protected area: skip it (zeros) instead of stalling playback.
                 badChunks.add(lba + done)
+                consecutiveSkips++
                 java.util.Arrays.fill(out, done * 2048, (done + n) * 2048, 0)
                 DLog.add("skipped unreadable sectors ${lba + done}..${lba + done + n - 1}")
             }
@@ -204,6 +214,9 @@ class UsbScsi private constructor(
     }
 
     private val badChunks = HashSet<Long>()
+    private var stateLogged = false
+    /** Chunks skipped in a row: a long run means the drive refuses the protected data. */
+    @Volatile var consecutiveSkips = 0
 
     private fun read10(lba: Long, count: Int, out: ByteArray, off: Int, timeoutMs: Int = 30000): Boolean {
         val l = lba.toInt()
@@ -263,6 +276,13 @@ class UsbScsi private constructor(
         if (command(cdb, buf, 0, 8, DIR_IN) != OK) return emptyList()
         val rmi = buf[5].toInt() and 0xFF
         return (0 until 8).filter { (rmi shr it) and 1 == 0 }.map { it + 1 }
+    }
+
+    /** Authentication Success Flag: 1 when the drive will hand out protected (CSS) sectors. */
+    fun asf(): Int {
+        val buf = ByteArray(8)
+        val cdb = byteArrayOf(0xA4.toByte(), 0, 0, 0, 0, 0, 0, 0, 0, 8, 0x05, 0)
+        return if (command(cdb, buf, 0, 8, DIR_IN, 5000) == OK) buf[7].toInt() and 1 else -1
     }
 
     /** SEND KEY format 6: sets the drive region. Uses one of the drive's limited changes. */

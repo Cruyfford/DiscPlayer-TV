@@ -45,7 +45,20 @@ class PlayerActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     private val hideOverlay = Runnable { overlay.animate().alpha(0f).setDuration(300).withEndAction { overlay.visibility = View.GONE }.start() }
     private val ticker = object : Runnable {
-        override fun run() { updateProgress(); updateLoading(); handler.postDelayed(this, 500) }
+        override fun run() {
+            DiscSession.playError?.let { msg ->
+                DiscSession.playError = null
+                if (::player.isInitialized) player.stop()
+                AlertDialog.Builder(this@PlayerActivity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                    .setTitle("القارئ رفض قراءة الفيلم")
+                    .setMessage(msg)
+                    .setCancelable(false)
+                    .setPositiveButton("رجوع") { _, _ -> finish() }
+                    .show()
+                return
+            }
+            updateProgress(); updateLoading(); handler.postDelayed(this, 500)
+        }
     }
     private var autoSubsDone = false
 
@@ -65,6 +78,8 @@ class PlayerActivity : Activity() {
         setContentView(root)
 
         DLog.bytesServed = 0
+        DiscSession.playError = null
+        DiscSession.scsi?.consecutiveSkips = 0
         DLog.readErrors = 0
         DLog.add("player: #${t.id} VTS ${t.vts} PGC ${t.pgc}, ${t.extents.size} ranges, ${t.totalSectors} sectors, key @${t.keyStart}")
         libVlc = LibVLC(this, arrayListOf("--network-caching=3000", "--http-reconnect", "--audio-time-stretch"))
