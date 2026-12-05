@@ -43,6 +43,9 @@ jobs:
             adb shell input keyevent KEYCODE_DPAD_DOWN
             sleep 2
             adb exec-out screencap -p > shots/3_title_focused.png
+            adb shell am start -n com.cruyfford.discplayer/.DiagActivity
+            sleep 3
+            adb exec-out screencap -p > shots/4_diag.png
       - uses: actions/upload-artifact@v4
         with: { name: screenshots, path: shots }
       - name: Publish screenshots

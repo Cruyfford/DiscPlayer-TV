@@ -8,7 +8,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Bitmap
-import android.graphics.Outline
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.hardware.usb.UsbDevice
@@ -205,10 +204,7 @@ class MainActivity : Activity() {
             background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(0xFF223566.toInt(), 0xFF141B30.toInt())).apply {
                 cornerRadius = dp(22).toFloat()
             }
-            outlineProvider = object : ViewOutlineProvider() {
-                override fun getOutline(view: View, outline: Outline) =
-                    outline.setRoundRect(0, 0, view.width, view.height, dp(22).toFloat())
-            }
+            outlineProvider = ViewOutlineProvider.BACKGROUND
             clipToOutline = true
             elevation = dp(16).toFloat()
         }
@@ -217,7 +213,7 @@ class MainActivity : Activity() {
         posterFrame.addView(poster, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         hero.addView(posterFrame, LinearLayout.LayoutParams(dp(250), dp(375)))
 
-        val info = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(44), 0, 0, 0) }
+        val info = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPaddingRelative(dp(44), 0, 0, 0) }
         discBadge = chip("", 0x334F8CFF, 0xFFB9CEFF.toInt())
         info.addView(discBadge, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
         movieTitle = Ui.text(c, "", 46f, bold = true).apply { maxLines = 2 }

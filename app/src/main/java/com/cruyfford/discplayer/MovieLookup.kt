@@ -44,7 +44,8 @@ object MovieLookup {
     fun search(query: String): MovieInfo? {
         val q = URLEncoder.encode(query, "UTF-8")
         val js = getJson("https://itunes.apple.com/search?term=$q&media=movie&entity=movie&limit=1&country=us") ?: return null
-        val r = js.optJSONArray("results")?.optJSONObject(0) ?: return null
+        val r = js.optJSONArray("results")?.optJSONObject(0)
+        if (r == null) { DLog.add("no match for '$query'"); return null }
         var plot = r.optString("longDescription", r.optString("shortDescription", ""))
         // Prefer an Arabic description when the Saudi store has one.
         val id = r.optLong("trackId", 0)
@@ -79,15 +80,19 @@ object MovieLookup {
     private fun getJson(url: String): JSONObject? =
         getBytes(url)?.let { runCatching { JSONObject(String(it, Charsets.UTF_8)) }.getOrNull() }
 
-    private fun getBytes(url: String): ByteArray? = runCatching {
+    private fun getBytes(url: String): ByteArray? = try {
         val conn = URL(url).openConnection() as HttpURLConnection
         conn.connectTimeout = 8000
         conn.readTimeout = 10000
         conn.setRequestProperty("User-Agent", "DiscPlayer-TV")
         try {
-            if (conn.responseCode != 200) null else conn.inputStream.use { it.readBytes() }
+            val code = conn.responseCode
+            if (code != 200) { DLog.add("net $code: ${url.take(80)}"); null } else conn.inputStream.use { it.readBytes() }
         } finally {
             conn.disconnect()
         }
-    }.getOrNull()
+    } catch (e: Exception) {
+        DLog.add("net error: $e")
+        null
+    }
 }
