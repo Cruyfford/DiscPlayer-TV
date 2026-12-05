@@ -195,7 +195,7 @@ class UsbScsi private constructor(
             val hopeless = (sense[0] == 4 && sense[1] == 0x3E) || (sense[0] == 5 && sense[1] == 0x6F) || sense.all { it == 0 }
             DLog.readErrors++
             DLog.add("read ${lba + done} x$n failed: ${senseText()}")
-            if (!stateLogged) {
+            if (!stateLogged && !sense.all { it == 0 }) {
                 stateLogged = true
                 val err = senseText()
                 DLog.add("drive state: ASF=${asf()} ${rpcState() ?: "no RPC"} disc regions=${discRegions()}")
@@ -218,7 +218,7 @@ class UsbScsi private constructor(
     /** Chunks skipped in a row: a long run means the drive refuses the protected data. */
     @Volatile var consecutiveSkips = 0
 
-    private fun read10(lba: Long, count: Int, out: ByteArray, off: Int, timeoutMs: Int = 30000): Boolean {
+    private fun read10(lba: Long, count: Int, out: ByteArray, off: Int, timeoutMs: Int = 15000): Boolean {
         val l = lba.toInt()
         val cdb = byteArrayOf(
             0x28, 0, (l ushr 24).toByte(), (l ushr 16).toByte(), (l ushr 8).toByte(), l.toByte(),
