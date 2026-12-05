@@ -106,6 +106,7 @@ class DiagActivity : Activity() {
                 say("1/2: قراءة المكان اللي علق فيه التشغيل…")
                 Thread.sleep(4000) // let the drive slow down
                 val spot = start + 2048
+                s.consecutiveSkips = 0
                 var t0 = System.currentTimeMillis()
                 val single = DiscSession.read(spot, 1, buf)
                 val singleOk = single == 1 && (DiscSession.scsi?.consecutiveSkips ?: 0) == 0
