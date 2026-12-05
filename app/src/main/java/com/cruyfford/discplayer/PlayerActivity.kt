@@ -259,7 +259,11 @@ class PlayerActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             layoutDirection = View.LAYOUT_DIRECTION_LTR
+            clipChildren = false
+            clipToPadding = false
+            setPadding(dp(24), dp(24), dp(24), dp(24))
         }
+        overlay.clipChildren = false
         val back10 = ctrl("↺\n10", 20f, 50) { seekBy(-10_000) }
         playBtn = ctrl("▶", 44f, 70) { togglePause() }
         val fwd10 = ctrl("↻\n10", 20f, 50) { seekBy(10_000) }
@@ -274,7 +278,7 @@ class PlayerActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_LTR
         }
-        timeNow = Ui.text(c, "0:00", 17f, bold = true)
+        timeNow = Ui.text(c, "0:00", 17f, bold = true).apply { textDirection = View.TEXT_DIRECTION_LTR }
         seek = ProgressBar(c, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 1000
             progressTintList = ColorStateList.valueOf(0xFFE50914.toInt())
@@ -291,7 +295,7 @@ class PlayerActivity : Activity() {
                 }
             }
         }
-        timeLeft = Ui.text(c, "", 17f, Ui.SUB, true)
+        timeLeft = Ui.text(c, "", 17f, Ui.SUB, true).apply { textDirection = View.TEXT_DIRECTION_LTR }
         seekRow.addView(timeNow)
         seekRow.addView(seek, LinearLayout.LayoutParams(0, dp(8), 1f).apply { marginStart = dp(18); marginEnd = dp(18) })
         seekRow.addView(timeLeft)
@@ -556,6 +560,10 @@ class PlayerActivity : Activity() {
             KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { seekBy(60_000); return true }
             KeyEvent.KEYCODE_MEDIA_NEXT -> { nextTitle()?.let { openTitle(it) }; return true }
             KeyEvent.KEYCODE_MEDIA_STOP -> { finish(); return true }
+        }
+        if (e.keyCode == KeyEvent.KEYCODE_MENU) {
+            if (panel.visibility == View.VISIBLE) closePanel() else { showOverlay(false); openPanel(0) }
+            return true
         }
         if (panel.visibility == View.VISIBLE) {
             if (e.keyCode == KeyEvent.KEYCODE_BACK) { closePanel(); return true }
