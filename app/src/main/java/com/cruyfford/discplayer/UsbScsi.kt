@@ -174,7 +174,7 @@ class UsbScsi private constructor(
     fun scsiCmd(cdb: ByteArray, buf: ByteArray?, len: Int, dir: Int): Int {
         var r = command(cdb, buf, 0, len, dir)
         if (r == CHECK && sense[0] == 6) r = command(cdb, buf, 0, len, dir) // unit attention
-        if (r != OK) DLog.add("cmd %02X fmt %02X failed: %s".format(cdb[0].toInt() and 0xFF, cdb.getOrElse(10) { 0 }.toInt() and 0xFF, senseText()))
+        if (r != OK) DLog.add("cmd %02X fmt %02X failed: %s".f(cdb[0].toInt() and 0xFF, cdb.getOrElse(10) { 0 }.toInt() and 0xFF, senseText()))
         return if (r == OK) 0 else -1
     }
 
@@ -214,7 +214,7 @@ class UsbScsi private constructor(
 
     fun senseText(): String =
         if (sense.all { it == 0 }) "USB transport error"
-        else "sense %X/%02X/%02X".format(sense[0], sense[1], sense[2])
+        else "sense %X/%02X/%02X".f(sense[0], sense[1], sense[2])
 
     // ------------------------------------------------------ DVD region (RPC)
 
@@ -225,7 +225,7 @@ class UsbScsi private constructor(
             return if (allowed.size == 1) allowed[0] + 1 else 0
         }
         val unset: Boolean get() = rpc2 && (type == 0 || regionMask == 0xFF)
-        override fun toString() = "RPC${if (rpc2) "-II" else "-I"} type=$type changes=$changesLeft mask=%02X region=$region".format(regionMask)
+        override fun toString() = "RPC${if (rpc2) "-II" else "-I"} type=$type changes=$changesLeft mask=%02X region=$region".f(regionMask)
     }
 
     /** REPORT KEY format 8. Null when the drive has no region control (RPC-1). */

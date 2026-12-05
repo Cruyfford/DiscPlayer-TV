@@ -15,6 +15,13 @@ data class DiscTitle(
     val sizeBytes: Long get() = totalSectors * 2048
     val keyStart: Int get() = extents.first().lba.toInt()
     var isMain = false
+    /** Episode number on a series disc, 0 otherwise. */
+    var episode = 0
+    val displayName: String get() = when {
+        episode > 0 -> "الحلقة $episode"
+        isMain -> "الفيلم الرئيسي"
+        else -> "عنوان $vts"
+    }
 }
 
 /** Everything about the drive and the disc currently inserted. Shared by all screens. */
@@ -24,6 +31,7 @@ object DiscSession {
     @Volatile var label: String = ""
     @Volatile var server: DiscServer? = null
     @Volatile var encrypted = false
+    @Volatile var series = false
     @Volatile var rpc: UsbScsi.Rpc? = null
     @Volatile var discRegions: List<Int> = emptyList()
 
@@ -60,6 +68,7 @@ object DiscSession {
         encrypted = DvdNative.nativeIsScrambled()
         val (lbl, list) = DiscParser.parse()
         label = lbl
+        series = list.any { it.episode > 0 }
         titles = list
         if (server == null) server = DiscServer().also { it.start() }
     }
@@ -106,11 +115,19 @@ object DiscParser {
                 .map { Extent(it.second.lba, (it.second.size + 2047) / 2048) }
                 .filter { it.sectors > 0 }
             if (extents.isEmpty()) return@mapNotNull null
-            val ifo = files.firstOrNull { it.name.equals("VTS_%02d_0.IFO".format(vts), true) }
+            val ifo = files.firstOrNull { it.name.equals("VTS_%02d_0.IFO".f(vts), true) }
             val info = ifo?.let { runCatching { parseIfo(it) }.getOrNull() }
             DiscTitle(vts, extents, info?.durationMs ?: 0, info?.audio ?: emptyList(), info?.subs ?: emptyList())
         }
         val main = titles.maxWithOrNull(compareBy<DiscTitle> { it.durationMs }.thenBy { it.sizeBytes })
+        val maxDur = main?.durationMs ?: 0
+        // Several titles of similar length (e.g. anime episodes) => series disc.
+        val episodes = titles.filter { maxDur > 0 && it.durationMs >= maxDur * 0.6 && it.durationMs >= 8 * 60_000 }
+        if (episodes.size >= 3 || (episodes.size >= 2 && maxDur <= 60 * 60_000)) {
+            episodes.forEachIndexed { i, t -> t.episode = i + 1 }
+            val rest = titles.filter { it.episode == 0 }.sortedByDescending { it.durationMs }
+            return label to (episodes + rest)
+        }
         main?.isMain = true
         val sorted = titles.sortedWith(compareByDescending<DiscTitle> { it.isMain }.thenByDescending { it.durationMs })
         return label to sorted

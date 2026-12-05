@@ -59,6 +59,7 @@ class MainActivity : Activity() {
 
     private lateinit var heroPanel: LinearLayout
     private lateinit var poster: ImageView
+    private lateinit var posterHolder: TextView
     private lateinit var discBadge: TextView
     private lateinit var movieTitle: TextView
     private lateinit var arTitle: TextView
@@ -209,37 +210,40 @@ class MainActivity : Activity() {
             clipToOutline = true
             elevation = dp(16).toFloat()
         }
-        posterFrame.addView(Ui.text(c, "💿", 80f).apply { gravity = Gravity.CENTER }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        posterHolder = Ui.text(c, "💿", 80f).apply { gravity = Gravity.CENTER }
+        posterFrame.addView(posterHolder, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         poster = ImageView(c).apply { scaleType = ImageView.ScaleType.CENTER_CROP; alpha = 0f }
         posterFrame.addView(poster, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        hero.addView(posterFrame, LinearLayout.LayoutParams(dp(250), dp(375)))
+        hero.addView(posterFrame, LinearLayout.LayoutParams(dp(230), MATCH_PARENT))
 
         val info = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPaddingRelative(dp(44), 0, 0, 0) }
         discBadge = chip("", 0x334F8CFF, 0xFFB9CEFF.toInt())
         info.addView(discBadge, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
-        movieTitle = Ui.text(c, "", 46f, bold = true).apply { maxLines = 2 }
+        movieTitle = Ui.text(c, "", 40f, bold = true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
         info.addView(movieTitle, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
-        arTitle = Ui.text(c, "", 24f, 0xFFB9CEFF.toInt(), true).apply { visibility = View.GONE }
+        arTitle = Ui.text(c, "", 22f, 0xFFB9CEFF.toInt(), true).apply { visibility = View.GONE; maxLines = 1 }
         info.addView(arTitle, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         metaRow = Ui.row(c)
         info.addView(metaRow, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(12) })
-        plot = Ui.text(c, "", 17f, 0xFFC9D1E3.toInt()).apply { maxLines = 4; setLineSpacing(0f, 1.25f) }
-        info.addView(plot, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(14) })
         warning = Ui.text(c, "", 16f, Ui.GOLD, true).apply { visibility = View.GONE }
         info.addView(warning, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
 
         val buttons = Ui.row(c)
         val gap = { LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(14) } }
-        playButton = pill("▶   تشغيل", 0) { DiscSession.titles.firstOrNull { it.isMain }?.let(::play) }
+        playButton = pill("▶   تشغيل", 0) { mainTitle()?.let(::play) }
         regionButton = pill("🌍  ضبط المنطقة", 2) { askRegion() }
         buttons.addView(playButton, gap())
         buttons.addView(regionButton, gap())
         buttons.addView(pill("✎  اسم الفيلم", 1) { askName() }, gap())
         buttons.addView(pill("⏏", 1) { eject() }, gap())
         buttons.addView(pill("↻", 1) { rescan() }, gap())
-        info.addView(buttons, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(24) })
+        info.addView(buttons, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(20) })
+        plot = Ui.text(c, "", 16f, 0xFFC9D1E3.toInt()).apply {
+            maxLines = 3; ellipsize = android.text.TextUtils.TruncateAt.END; setLineSpacing(0f, 1.2f)
+        }
+        info.addView(plot, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(18) })
         hero.addView(info, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        heroPanel.addView(hero, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = dp(24) })
+        heroPanel.addView(hero, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = dp(20) })
 
         extrasHeader = Ui.text(c, "عناوين أخرى في القرص", 17f, Ui.SUB, true)
         heroPanel.addView(extrasHeader, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(12) })
@@ -274,19 +278,25 @@ class MainActivity : Activity() {
         setStatus("🔌", "وصّل قارئ الأقراص", "وصّل القارئ بمنفذ USB في التلفاز. إذا كان الكيبل برأسين وصّل الاثنين.", false)
 
     private fun showTitles() = runOnUiThread {
-        val main = DiscSession.titles.firstOrNull { it.isMain } ?: return@runOnUiThread
+        val main = mainTitle() ?: return@runOnUiThread
         statusPanel.visibility = View.GONE
         heroPanel.visibility = View.VISIBLE
         updateDriveChip()
 
         val label = DiscSession.label
         val name = MovieLookup.savedName(this, label) ?: MovieLookup.cleanLabel(label)
-        discBadge.text = if (DiscSession.encrypted) "📀  DVD أصلي · تم فك الحماية" else "📀  DVD"
+        val eps = DiscSession.titles.count { it.episode > 0 }
+        discBadge.text = listOfNotNull(
+            if (DiscSession.encrypted) "📀  DVD أصلي · تم فك الحماية" else "📀  DVD",
+            if (eps > 0) "$eps حلقات" else null,
+        ).joinToString("  ·  ")
+        playButton.text = if (eps > 0) "▶   الحلقة 1" else "▶   تشغيل"
         movieTitle.text = (name ?: label.replace('_', ' ')).ifBlank { "فيلم DVD" }.titleCase()
         plot.text = ""
         arTitle.visibility = View.GONE
         poster.setImageDrawable(null)
         poster.alpha = 0f
+        posterHolder.visibility = View.VISIBLE
         bgImage.alpha = 0f
         fillMeta(main, null)
 
@@ -302,7 +312,8 @@ class MainActivity : Activity() {
         }
 
         extrasRow.removeAllViews()
-        val others = DiscSession.titles.filter { !it.isMain }
+        val others = DiscSession.titles.filter { it !== main || it.episode > 0 }
+        extrasHeader.text = if (eps > 0) "الحلقات" else "عناوين أخرى في القرص"
         extrasHeader.visibility = if (others.isEmpty()) View.GONE else View.VISIBLE
         others.forEach { extrasRow.addView(extraCard(it)) }
 
@@ -333,7 +344,7 @@ class MainActivity : Activity() {
             DLog.add("poster lookup '$name' -> ${m?.title ?: "not found"}")
             runOnUiThread {
                 if (gen != lookupGen || destroyed) return@runOnUiThread
-                val main = DiscSession.titles.firstOrNull { it.isMain } ?: return@runOnUiThread
+                val main = mainTitle() ?: return@runOnUiThread
                 if (m != null) {
                     movieTitle.text = m.title
                     arTitle.text = m.arabicTitle
@@ -342,6 +353,8 @@ class MainActivity : Activity() {
                     fillMeta(main, m)
                 }
                 if (bmp != null) {
+                    poster.scaleType = if (bmp.width > bmp.height) ImageView.ScaleType.FIT_CENTER else ImageView.ScaleType.CENTER_CROP
+                    posterHolder.visibility = View.GONE
                     poster.setImageBitmap(bmp)
                     poster.animate().alpha(1f).setDuration(500).start()
                     bgImage.setImageBitmap(blur)
@@ -357,18 +370,21 @@ class MainActivity : Activity() {
         return Bitmap.createScaledBitmap(mid, 320, 480, true)
     }
 
+    private fun mainTitle(): DiscTitle? =
+        DiscSession.titles.firstOrNull { it.isMain } ?: DiscSession.titles.firstOrNull { it.episode == 1 } ?: DiscSession.titles.firstOrNull()
+
     private fun String.titleCase() = split(' ').joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
 
     private fun extraCard(t: DiscTitle): View {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(22), dp(16), dp(22), dp(16))
+            setPadding(dp(20), dp(12), dp(20), dp(12))
             Ui.focusStyle(this, 0x1FFFFFFF, 0x40FFFFFF, 18)
             setOnClickListener { play(t) }
         }
-        card.addView(Ui.text(this, "▶  عنوان ${t.vts}", 17f, bold = true))
-        card.addView(Ui.text(this, "⏱ ${Ui.formatTime(t.durationMs)}  ·  %.1f GB".format(t.sizeBytes / 1_073_741_824.0), 14f, Ui.SUB))
-        card.layoutParams = LinearLayout.LayoutParams(dp(240), WRAP_CONTENT).apply { marginEnd = dp(16) }
+        card.addView(Ui.text(this, "▶  ${t.displayName}", 17f, bold = true))
+        card.addView(Ui.text(this, "⏱ ${Ui.formatTime(t.durationMs)}  ·  %.1f GB".f(t.sizeBytes / 1_073_741_824.0), 14f, Ui.SUB))
+        card.layoutParams = LinearLayout.LayoutParams(dp(210), WRAP_CONTENT).apply { marginEnd = dp(14) }
         return card
     }
 

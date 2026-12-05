@@ -55,7 +55,7 @@ class DiagActivity : Activity() {
             appendLine("Region: ${DiscSession.rpc ?: "-"}  |  Disc regions: ${DiscSession.discRegions}")
             appendLine("Disc: ${DiscSession.label}  CSS=${DiscSession.encrypted}  titles=${DiscSession.titles.size}  " +
                 "main=VTS${main?.vts} ${main?.totalSectors} sect @${main?.keyStart}")
-            append("Served: %.1f MB  readErrors=%d  lastRead=%d ms".format(DLog.bytesServed / 1048576.0, DLog.readErrors, DLog.lastReadMs))
+            append("Served: %.1f MB  readErrors=%d  lastRead=%d ms".f(DLog.bytesServed / 1048576.0, DLog.readErrors, DLog.lastReadMs))
         }
         log.text = DLog.tail(32).joinToString("\n")
     }

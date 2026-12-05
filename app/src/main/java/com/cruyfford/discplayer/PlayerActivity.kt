@@ -126,7 +126,7 @@ class PlayerActivity : Activity() {
         val top = Ui.row(c)
         stateIcon = Ui.text(c, "▶", 26f, Ui.ACCENT, true)
         top.addView(stateIcon)
-        val name = if (title.isMain) "الفيلم الرئيسي" else "عنوان ${title.vts}"
+        val name = title.displayName
         val label = DiscSession.label.replace('_', ' ')
         top.addView(Ui.text(c, if (label.isNotBlank()) "$label — $name" else name, 22f, bold = true).apply {
             setPadding(Ui.dp(c, 16), 0, Ui.dp(c, 16), 0)
@@ -182,7 +182,7 @@ class PlayerActivity : Activity() {
     private fun updateLoading() {
         if (loading.visibility != View.VISIBLE) return
         val secs = (System.currentTimeMillis() - startedAt) / 1000
-        loadingStats.text = "مقروء: %.1f MB  ·  أخطاء قراءة: %d  ·  آخر قراءة: %d ms  ·  %d ث".format(
+        loadingStats.text = "مقروء: %.1f MB  ·  أخطاء قراءة: %d  ·  آخر قراءة: %d ms  ·  %d ث".f(
             DLog.bytesServed / 1048576.0, DLog.readErrors, DLog.lastReadMs, secs)
         loadingLog.text = DLog.tail(8).joinToString("\n")
     }

@@ -9,6 +9,9 @@ import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
 
+/** Formats with Western digits whatever the device language is. */
+fun String.f(vararg a: Any?): String = String.format(java.util.Locale.US, this, *a)
+
 object Ui {
     const val BG_TOP = 0xFF0A0E1A.toInt()
     const val BG_BOTTOM = 0xFF141B30.toInt()
@@ -71,7 +74,7 @@ object Ui {
         val h = s / 3600
         val m = (s % 3600) / 60
         val sec = s % 60
-        return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%02d:%02d".format(m, sec)
+        return if (h > 0) "%d:%02d:%02d".f(h, m, sec) else "%02d:%02d".f(m, sec)
     }
 
     fun row(c: Context) = LinearLayout(c).apply {
