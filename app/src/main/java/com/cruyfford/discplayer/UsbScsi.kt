@@ -1,0 +1,230 @@
+package com.cruyfford.discplayer
+
+import android.hardware.usb.UsbConstants
+import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbDeviceConnection
+import android.hardware.usb.UsbEndpoint
+import android.hardware.usb.UsbInterface
+import android.hardware.usb.UsbManager
+import android.util.Log
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+/**
+ * USB Mass Storage Bulk-Only Transport + SCSI/MMC commands for an optical drive.
+ * Android lets an app drive a USB device directly once the user grants permission.
+ */
+class UsbScsi private constructor(
+    private val conn: UsbDeviceConnection,
+    private val intf: UsbInterface,
+    private val epIn: UsbEndpoint,
+    private val epOut: UsbEndpoint,
+) {
+    var lun = 0
+        private set
+    var vendor = ""
+        private set
+    var product = ""
+        private set
+
+    private var tag = 1
+    /** Sense key, ASC, ASCQ of the last failed command. */
+    val sense = IntArray(3)
+
+    companion object {
+        const val DIR_NONE = 0
+        const val DIR_IN = 1
+        const val DIR_OUT = 2
+        const val OK = 0
+        const val CHECK = 1
+        const val ERR = -1
+        private const val TAG = "UsbScsi"
+        private const val CHUNK = 16384
+        private const val READ_BATCH = 32
+
+        fun hasMassStorage(d: UsbDevice): Boolean =
+            (0 until d.interfaceCount).any { d.getInterface(it).interfaceClass == UsbConstants.USB_CLASS_MASS_STORAGE }
+
+        /** Opens [device] and returns a handle if it contains a CD/DVD drive. */
+        fun open(manager: UsbManager, device: UsbDevice): UsbScsi? {
+            for (i in 0 until device.interfaceCount) {
+                val intf = device.getInterface(i)
+                if (intf.interfaceClass != UsbConstants.USB_CLASS_MASS_STORAGE) continue
+                if (intf.interfaceProtocol != 0x50) continue // Bulk-Only only
+                var inEp: UsbEndpoint? = null
+                var outEp: UsbEndpoint? = null
+                for (e in 0 until intf.endpointCount) {
+                    val ep = intf.getEndpoint(e)
+                    if (ep.type != UsbConstants.USB_ENDPOINT_XFER_BULK) continue
+                    if (ep.direction == UsbConstants.USB_DIR_IN) inEp = ep else outEp = ep
+                }
+                if (inEp == null || outEp == null) continue
+                val conn = manager.openDevice(device) ?: continue
+                if (!conn.claimInterface(intf, true)) { conn.close(); continue }
+                val s = UsbScsi(conn, intf, inEp, outEp)
+                if (s.selectOpticalLun()) return s
+                conn.releaseInterface(intf)
+                conn.close()
+            }
+            return null
+        }
+    }
+
+    fun close() {
+        try { conn.releaseInterface(intf) } catch (_: Exception) {}
+        try { conn.close() } catch (_: Exception) {}
+    }
+
+    private fun selectOpticalLun(): Boolean {
+        val b = ByteArray(1)
+        val r = conn.controlTransfer(0xA1, 0xFE, 0, intf.id, b, 1, 1000)
+        val maxLun = if (r == 1) (b[0].toInt() and 0x0F) else 0
+        for (l in 0..maxLun) {
+            lun = l
+            val inq = ByteArray(36)
+            var res = command(byteArrayOf(0x12, 0, 0, 0, 36, 0), inq, 0, 36, DIR_IN)
+            if (res != OK) res = command(byteArrayOf(0x12, 0, 0, 0, 36, 0), inq, 0, 36, DIR_IN)
+            if (res != OK) continue
+            if ((inq[0].toInt() and 0x1F) == 0x05) {
+                vendor = String(inq, 8, 8, Charsets.US_ASCII).trim()
+                product = String(inq, 16, 16, Charsets.US_ASCII).trim()
+                Log.i(TAG, "Optical drive on LUN $l: $vendor $product")
+                return true
+            }
+        }
+        return false
+    }
+
+    // ------------------------------------------------------------ transport
+
+    @Synchronized
+    fun command(cdb: ByteArray, data: ByteArray?, off: Int, len: Int, dir: Int, timeoutMs: Int = 30000): Int {
+        val r = transport(cdb, data, off, len, dir, timeoutMs)
+        if (r == CHECK) requestSense() else if (r == ERR) sense.fill(0)
+        return r
+    }
+
+    private fun transport(cdb: ByteArray, data: ByteArray?, off: Int, len: Int, dir: Int, timeoutMs: Int): Int {
+        val t = tag++
+        val dataLen = if (dir == DIR_NONE || data == null) 0 else len
+        val cbw = ByteBuffer.allocate(31).order(ByteOrder.LITTLE_ENDIAN)
+        cbw.putInt(0x43425355)
+        cbw.putInt(t)
+        cbw.putInt(dataLen)
+        cbw.put(if (dir == DIR_IN) 0x80.toByte() else 0)
+        cbw.put(lun.toByte())
+        cbw.put(cdb.size.coerceAtMost(16).toByte())
+        cbw.put(cdb.copyOf(16))
+        if (conn.bulkTransfer(epOut, cbw.array(), 31, 5000) != 31) {
+            resetRecovery(); return ERR
+        }
+        if (dataLen > 0) {
+            var done = 0
+            while (done < dataLen) {
+                val n = minOf(CHUNK, dataLen - done)
+                val r = if (dir == DIR_IN) conn.bulkTransfer(epIn, data, off + done, n, timeoutMs)
+                        else conn.bulkTransfer(epOut, data, off + done, n, timeoutMs)
+                if (r < 0) { clearHalt(if (dir == DIR_IN) epIn else epOut); break }
+                done += r
+                if (r < n) break
+            }
+        }
+        val csw = ByteArray(13)
+        var r = conn.bulkTransfer(epIn, csw, 13, timeoutMs)
+        if (r != 13) {
+            clearHalt(epIn)
+            r = conn.bulkTransfer(epIn, csw, 13, timeoutMs)
+        }
+        if (r != 13) { resetRecovery(); return ERR }
+        val bb = ByteBuffer.wrap(csw).order(ByteOrder.LITTLE_ENDIAN)
+        if (bb.getInt(0) != 0x53425355) { resetRecovery(); return ERR }
+        return when (csw[12].toInt()) {
+            0 -> OK
+            1 -> CHECK
+            else -> { resetRecovery(); ERR }
+        }
+    }
+
+    private fun requestSense() {
+        val buf = ByteArray(18)
+        val r = transport(byteArrayOf(0x03, 0, 0, 0, 18, 0), buf, 0, 18, DIR_IN, 5000)
+        if (r == OK) {
+            sense[0] = buf[2].toInt() and 0x0F
+            sense[1] = buf[12].toInt() and 0xFF
+            sense[2] = buf[13].toInt() and 0xFF
+        } else {
+            sense.fill(0)
+        }
+    }
+
+    private fun clearHalt(ep: UsbEndpoint) {
+        conn.controlTransfer(0x02, 0x01, 0, ep.address, null, 0, 1000)
+    }
+
+    private fun resetRecovery() {
+        conn.controlTransfer(0x21, 0xFF, 0, intf.id, null, 0, 2000)
+        clearHalt(epIn)
+        clearHalt(epOut)
+    }
+
+    // ------------------------------------------------------ called from C
+
+    /** MMC command from libdvdcss. Returns 0 on success. */
+    @Suppress("unused")
+    fun scsiCmd(cdb: ByteArray, buf: ByteArray?, len: Int, dir: Int): Int {
+        var r = command(cdb, buf, 0, len, dir)
+        if (r == CHECK && sense[0] == 6) r = command(cdb, buf, 0, len, dir) // unit attention
+        return if (r == OK) 0 else -1
+    }
+
+    /** Raw sector read for libdvdcss. Unreadable sectors are returned as zeros. */
+    @Suppress("unused")
+    fun readRaw(lba: Long, count: Int, out: ByteArray): Int {
+        var done = 0
+        var transportErrors = 0
+        while (done < count) {
+            val n = minOf(READ_BATCH, count - done)
+            if (read10(lba + done, n, out, done * 2048)) { done += n; continue }
+            if (sense.all { it == 0 } && ++transportErrors >= 3) return if (done > 0) done else -1
+            // Retry sector by sector, zero-filling the bad ones (damaged or protected discs).
+            for (i in 0 until n) {
+                val o = (done + i) * 2048
+                if (!read10(lba + done + i, 1, out, o) && !read10(lba + done + i, 1, out, o)) {
+                    java.util.Arrays.fill(out, o, o + 2048, 0)
+                }
+            }
+            done += n
+        }
+        return done
+    }
+
+    private fun read10(lba: Long, count: Int, out: ByteArray, off: Int): Boolean {
+        val l = lba.toInt()
+        val cdb = byteArrayOf(
+            0x28, 0, (l ushr 24).toByte(), (l ushr 16).toByte(), (l ushr 8).toByte(), l.toByte(),
+            0, (count ushr 8).toByte(), count.toByte(), 0
+        )
+        var r = command(cdb, out, off, count * 2048, DIR_IN)
+        if (r == CHECK && (sense[0] == 6 || sense[0] == 2)) r = command(cdb, out, off, count * 2048, DIR_IN)
+        return r == OK
+    }
+
+    // -------------------------------------------------------- drive state
+
+    enum class Ready { READY, NO_DISC, BUSY, GONE }
+
+    fun testUnitReady(): Ready {
+        val r = command(byteArrayOf(0, 0, 0, 0, 0, 0), null, 0, 0, DIR_NONE, 10000)
+        return when {
+            r == OK -> Ready.READY
+            r == ERR -> Ready.GONE
+            sense[0] == 2 && sense[1] == 0x3A -> Ready.NO_DISC
+            else -> Ready.BUSY
+        }
+    }
+
+    fun loadOrEject(eject: Boolean) {
+        if (eject) command(byteArrayOf(0x1E, 0, 0, 0, 0, 0), null, 0, 0, DIR_NONE) // allow removal
+        command(byteArrayOf(0x1B, 0, 0, 0, (if (eject) 0x02 else 0x03).toByte(), 0), null, 0, 0, DIR_NONE, 20000)
+    }
+}

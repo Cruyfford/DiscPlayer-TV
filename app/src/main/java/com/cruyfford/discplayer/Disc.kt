@@ -1,0 +1,208 @@
+package com.cruyfford.discplayer
+
+import java.nio.charset.Charset
+
+data class Extent(val lba: Long, val sectors: Long)
+
+data class DiscTitle(
+    val vts: Int,
+    val extents: List<Extent>,
+    val durationMs: Long,
+    val audio: List<String>,
+    val subs: List<String>,
+) {
+    val totalSectors: Long get() = extents.sumOf { it.sectors }
+    val sizeBytes: Long get() = totalSectors * 2048
+    val keyStart: Int get() = extents.first().lba.toInt()
+    var isMain = false
+}
+
+/** Everything about the drive and the disc currently inserted. Shared by all screens. */
+object DiscSession {
+    @Volatile var scsi: UsbScsi? = null
+    @Volatile var titles: List<DiscTitle> = emptyList()
+    @Volatile var label: String = ""
+    @Volatile var server: DiscServer? = null
+    @Volatile var encrypted = false
+    private val lock = Any()
+
+    val ready get() = scsi != null && titles.isNotEmpty() && server != null
+
+    fun read(lba: Long, count: Int, out: ByteArray, keyStart: Int = -1): Int =
+        synchronized(lock) { DvdNative.nativeRead(lba, count, out, keyStart) }
+
+    fun readBytes(lba: Long, sectors: Int): ByteArray {
+        val out = ByteArray(sectors * 2048)
+        var done = 0
+        while (done < sectors) {
+            val n = minOf(32, sectors - done)
+            val tmp = ByteArray(n * 2048)
+            val got = read(lba + done, n, tmp)
+            if (got <= 0) throw java.io.IOException("read failed at ${lba + done}")
+            System.arraycopy(tmp, 0, out, done * 2048, got * 2048)
+            done += got
+        }
+        return out
+    }
+
+    /** Called after DvdNative.nativeOpen succeeded. */
+    fun loadDisc() {
+        encrypted = DvdNative.nativeIsScrambled()
+        val (lbl, list) = DiscParser.parse()
+        label = lbl
+        titles = list
+        if (server == null) server = DiscServer().also { it.start() }
+    }
+
+    fun closeDisc() {
+        titles = emptyList()
+        label = ""
+        synchronized(lock) { DvdNative.nativeClose() }
+    }
+
+    fun reset() {
+        closeDisc()
+        scsi?.close()
+        scsi = null
+    }
+}
+
+/** ISO 9660 (UDF bridge) + IFO parsing to find the movie titles on a DVD-Video disc. */
+object DiscParser {
+    private class Entry(val name: String, val lba: Long, val size: Long, val dir: Boolean)
+
+    fun parse(): Pair<String, List<DiscTitle>> {
+        val pvd = DiscSession.readBytes(16, 1)
+        if (String(pvd, 1, 5, Charsets.US_ASCII) != "CD001") throw IllegalStateException("not ISO9660")
+        val label = String(pvd, 40, 32, Charsets.US_ASCII).trim()
+        val rootLba = u32le(pvd, 156 + 2)
+        val rootSize = u32le(pvd, 156 + 10)
+        val root = listDir(rootLba, rootSize)
+        val videoTs = root.firstOrNull { it.dir && it.name.equals("VIDEO_TS", true) }
+            ?: throw IllegalStateException("no VIDEO_TS")
+        val files = listDir(videoTs.lba, videoTs.size)
+
+        val vobRe = Regex("VTS_(\\d\\d)_(\\d)\\.VOB", RegexOption.IGNORE_CASE)
+        val groups = HashMap<Int, MutableList<Pair<Int, Entry>>>()
+        for (f in files) {
+            val m = vobRe.matchEntire(f.name) ?: continue
+            val part = m.groupValues[2].toInt()
+            if (part == 0) continue // menu VOB
+            groups.getOrPut(m.groupValues[1].toInt()) { mutableListOf() }.add(part to f)
+        }
+
+        val titles = groups.toSortedMap().mapNotNull { (vts, parts) ->
+            val extents = parts.sortedBy { it.first }
+                .map { Extent(it.second.lba, (it.second.size + 2047) / 2048) }
+                .filter { it.sectors > 0 }
+            if (extents.isEmpty()) return@mapNotNull null
+            val ifo = files.firstOrNull { it.name.equals("VTS_%02d_0.IFO".format(vts), true) }
+            val info = ifo?.let { runCatching { parseIfo(it) }.getOrNull() }
+            DiscTitle(vts, extents, info?.durationMs ?: 0, info?.audio ?: emptyList(), info?.subs ?: emptyList())
+        }
+        val main = titles.maxWithOrNull(compareBy<DiscTitle> { it.durationMs }.thenBy { it.sizeBytes })
+        main?.isMain = true
+        val sorted = titles.sortedWith(compareByDescending<DiscTitle> { it.isMain }.thenByDescending { it.durationMs })
+        return label to sorted
+    }
+
+    private fun listDir(lba: Long, size: Long): List<Entry> {
+        val sectors = ((size + 2047) / 2048).toInt().coerceIn(1, 64)
+        val data = DiscSession.readBytes(lba, sectors)
+        val out = ArrayList<Entry>()
+        for (s in 0 until sectors) {
+            var p = s * 2048
+            val end = p + 2048
+            while (p < end) {
+                val len = data[p].toInt() and 0xFF
+                if (len == 0 || p + len > end) break
+                val nameLen = data[p + 32].toInt() and 0xFF
+                if (nameLen > 0 && p + 33 + nameLen <= end) {
+                    var name = String(data, p + 33, nameLen, Charset.forName("ISO-8859-1"))
+                    if (!(nameLen == 1 && (data[p + 33].toInt() == 0 || data[p + 33].toInt() == 1))) {
+                        name = name.substringBefore(';').trimEnd('.')
+                        val dir = (data[p + 25].toInt() and 0x02) != 0
+                        out.add(Entry(name, u32le(data, p + 2), u32le(data, p + 10), dir))
+                    }
+                }
+                p += len
+            }
+        }
+        return out
+    }
+
+    private class IfoInfo(val durationMs: Long, val audio: List<String>, val subs: List<String>)
+
+    private fun parseIfo(e: Entry): IfoInfo {
+        val sectors = ((e.size + 2047) / 2048).toInt().coerceIn(1, 512)
+        val d = DiscSession.readBytes(e.lba, sectors)
+        if (String(d, 0, 12, Charsets.US_ASCII) != "DVDVIDEO-VTS") throw IllegalStateException("bad IFO")
+
+        val audio = ArrayList<String>()
+        val nAudio = u16be(d, 0x202).coerceAtMost(8)
+        for (i in 0 until nAudio) {
+            val b = 0x204 + i * 8
+            val coding = (d[b].toInt() ushr 5) and 7
+            val hasLang = ((d[b].toInt() ushr 2) and 3) == 1
+            val ch = (d[b + 1].toInt() and 7) + 1
+            val lang = if (hasLang) Lang.name(d[b + 2], d[b + 3]) else "صوت ${i + 1}"
+            val codec = when (coding) { 0 -> "AC3"; 2, 3 -> "MPEG"; 4 -> "LPCM"; 6 -> "DTS"; else -> "" }
+            val chs = when (ch) { 6 -> "5.1"; 2 -> "ستيريو"; 1 -> "أحادي"; else -> "$ch ch" }
+            audio.add(listOf(lang, codec, chs).filter { it.isNotEmpty() }.joinToString(" · "))
+        }
+
+        val subs = ArrayList<String>()
+        val nSubs = u16be(d, 0x254).coerceAtMost(32)
+        for (i in 0 until nSubs) {
+            val b = 0x256 + i * 6
+            val hasLang = (d[b].toInt() and 3) == 1
+            subs.add(if (hasLang) Lang.name(d[b + 2], d[b + 3]) else "ترجمة ${i + 1}")
+        }
+
+        var best = 0L
+        val pgcit = u32be(d, 0xCC).toInt() * 2048
+        if (pgcit > 0 && pgcit + 8 < d.size) {
+            val n = u16be(d, pgcit)
+            for (i in 0 until n.coerceAtMost(99)) {
+                val srp = pgcit + 8 + i * 8
+                if (srp + 8 > d.size) break
+                val pgc = pgcit + u32be(d, srp + 4).toInt()
+                if (pgc + 8 > d.size) continue
+                best = maxOf(best, bcdTime(d, pgc + 4))
+            }
+        }
+        return IfoInfo(best, audio, subs)
+    }
+
+    private fun bcd(b: Byte): Int { val v = b.toInt() and 0xFF; return (v ushr 4) * 10 + (v and 0x0F) }
+    private fun bcdTime(d: ByteArray, o: Int): Long =
+        bcd(d[o]) * 3_600_000L + bcd(d[o + 1]) * 60_000L + bcd(d[o + 2]) * 1000L
+
+    private fun u16be(d: ByteArray, o: Int) = ((d[o].toInt() and 0xFF) shl 8) or (d[o + 1].toInt() and 0xFF)
+    private fun u32be(d: ByteArray, o: Int): Long =
+        ((d[o].toLong() and 0xFF) shl 24) or ((d[o + 1].toLong() and 0xFF) shl 16) or
+            ((d[o + 2].toLong() and 0xFF) shl 8) or (d[o + 3].toLong() and 0xFF)
+    private fun u32le(d: ByteArray, o: Int): Long =
+        (d[o].toLong() and 0xFF) or ((d[o + 1].toLong() and 0xFF) shl 8) or
+            ((d[o + 2].toLong() and 0xFF) shl 16) or ((d[o + 3].toLong() and 0xFF) shl 24)
+}
+
+object Lang {
+    private val names = mapOf(
+        "ar" to "العربية", "en" to "الإنجليزية", "fr" to "الفرنسية", "es" to "الإسبانية",
+        "de" to "الألمانية", "it" to "الإيطالية", "ja" to "اليابانية", "zh" to "الصينية",
+        "ko" to "الكورية", "ru" to "الروسية", "pt" to "البرتغالية", "tr" to "التركية",
+        "hi" to "الهندية", "nl" to "الهولندية", "sv" to "السويدية", "da" to "الدنماركية",
+        "no" to "النرويجية", "fi" to "الفنلندية", "pl" to "البولندية", "cs" to "التشيكية",
+        "hu" to "المجرية", "el" to "اليونانية", "he" to "العبرية", "iw" to "العبرية",
+        "th" to "التايلاندية", "id" to "الإندونيسية", "ms" to "الماليزية", "fa" to "الفارسية",
+        "ur" to "الأردية", "uk" to "الأوكرانية", "ro" to "الرومانية", "bg" to "البلغارية",
+        "hr" to "الكرواتية", "is" to "الآيسلندية", "ca" to "الكتالونية", "vi" to "الفيتنامية",
+    )
+
+    fun name(a: Byte, b: Byte): String {
+        if (a.toInt() == 0 || b.toInt() == 0) return "غير محدد"
+        val code = "${a.toInt().toChar()}${b.toInt().toChar()}".lowercase()
+        return names[code] ?: code.uppercase()
+    }
+}
