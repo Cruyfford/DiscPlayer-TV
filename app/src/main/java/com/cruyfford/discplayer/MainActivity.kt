@@ -79,6 +79,7 @@ class MainActivity : Activity() {
             addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
         }
         ContextCompat.registerReceiver(this, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
+        if (intent.getBooleanExtra("demo", false)) { loadDemo(); return }
         if (DiscSession.ready) showTitles() else connect()
     }
 
@@ -299,6 +300,19 @@ class MainActivity : Activity() {
             setStatus("⚠️", "ما فيه أفلام على القرص", "", false)
             return
         }
+        showTitles()
+    }
+
+    /** Sample disc used only for screenshots (adb: --ez demo true). */
+    private fun loadDemo() {
+        DiscSession.label = "SAMPLE_MOVIE"
+        DiscSession.encrypted = true
+        DiscSession.titles = listOf(
+            DiscTitle(1, listOf(Extent(0, 3_200_000)), 5_322_000,
+                listOf("الإنجليزية · AC3 · 5.1", "العربية · AC3 · ستيريو"), listOf("العربية", "الإنجليزية", "الفرنسية")).apply { isMain = true },
+            DiscTitle(3, listOf(Extent(0, 210_000)), 725_000, listOf("الإنجليزية · AC3 · ستيريو"), emptyList()),
+            DiscTitle(4, listOf(Extent(0, 40_000)), 154_000, listOf("الإنجليزية · AC3 · ستيريو"), emptyList()),
+        )
         showTitles()
     }
 

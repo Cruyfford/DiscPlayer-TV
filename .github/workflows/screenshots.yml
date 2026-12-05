@@ -1,0 +1,45 @@
+name: Screenshots
+
+on:
+  workflow_dispatch:
+
+jobs:
+  shots:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.9" }
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - run: bash scripts/fetch_libdvdcss.sh
+      - name: Build (with x86_64 for the emulator)
+        env: { EXTRA_ABI: x86_64 }
+        run: gradle --no-daemon assembleRelease
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          arch: x86_64
+          target: google_apis
+          profile: tv_1080p
+          disable-animations: true
+          script: |
+            mkdir -p shots
+            adb install -r app/build/outputs/apk/release/*.apk
+            adb shell am start -n com.cruyfford.discplayer/.MainActivity
+            sleep 8
+            adb exec-out screencap -p > shots/1_no_drive.png
+            adb shell am force-stop com.cruyfford.discplayer
+            adb shell am start -n com.cruyfford.discplayer/.MainActivity --ez demo true
+            sleep 8
+            adb exec-out screencap -p > shots/2_disc_titles.png
+            adb shell input keyevent KEYCODE_DPAD_DOWN
+            adb shell input keyevent KEYCODE_DPAD_DOWN
+            sleep 2
+            adb exec-out screencap -p > shots/3_title_focused.png
+      - uses: actions/upload-artifact@v4
+        with: { name: screenshots, path: shots }
