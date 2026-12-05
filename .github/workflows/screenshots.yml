@@ -59,6 +59,7 @@ jobs:
             adb shell input keyevent KEYCODE_MENU
             sleep 3
             adb exec-out screencap -p > shots/6_player_panel.png
+            adb logcat -d -v time | grep -iE "discplayer|AndroidRuntime|FATAL|libvlc|VLC" | tail -300 > shots/logcat.txt || true
             adb shell input keyevent KEYCODE_BACK
             adb shell input keyevent KEYCODE_BACK
             adb shell input keyevent KEYCODE_BACK
@@ -72,4 +73,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete screenshots -y --cleanup-tag || true
-          gh release create screenshots shots/*.png --prerelease --title "Screenshots" --notes "Emulator screenshots"
+          gh release create screenshots shots/*.png shots/logcat.txt --prerelease --title "Screenshots" --notes "Emulator screenshots"
