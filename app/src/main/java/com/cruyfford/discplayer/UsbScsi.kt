@@ -228,10 +228,10 @@ class UsbScsi private constructor(
     }
 
     /**
-     * Asks the drive to spin at about DVD 4x. Plenty for video, quieter, and far more
+     * Asks the drive to spin at about DVD 2x. Plenty for video, quieter, and far more
      * reliable on a TV USB port with limited power. Best effort: ignored if unsupported.
      */
-    fun limitSpeed(kbPerSec: Int = 5540) {
+    fun limitSpeed(kbPerSec: Int = 2770) {
         val desc = ByteArray(28)
         fun put(o: Int, v: Int) { desc[o] = (v ushr 24).toByte(); desc[o + 1] = (v ushr 16).toByte(); desc[o + 2] = (v ushr 8).toByte(); desc[o + 3] = v.toByte() }
         put(8, -1)              // end LBA
