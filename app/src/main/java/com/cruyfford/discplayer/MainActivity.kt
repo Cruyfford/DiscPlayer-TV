@@ -2,27 +2,34 @@ package com.cruyfford.discplayer
 
 import android.app.Activity
 import android.app.AlertDialog
-import android.widget.Toast
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Bitmap
+import android.graphics.Outline
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.os.Build
 import android.os.Bundle
+import android.text.InputType
 import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.ViewOutlineProvider
+import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
-import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import androidx.core.content.ContextCompat
 import java.util.concurrent.Executors
 
@@ -35,20 +42,33 @@ class MainActivity : Activity() {
 
     private lateinit var usb: UsbManager
     private val worker = Executors.newSingleThreadExecutor()
+    private val net = Executors.newSingleThreadExecutor()
     @Volatile private var destroyed = false
     @Volatile private var generation = 0
+    private var lookupGen = 0
     private val pending = ArrayDeque<UsbDevice>()
 
+    private lateinit var bgImage: ImageView
+    private lateinit var driveChip: TextView
+
+    private lateinit var statusPanel: LinearLayout
     private lateinit var statusIcon: TextView
     private lateinit var statusTitle: TextView
     private lateinit var statusDetail: TextView
     private lateinit var spinner: ProgressBar
-    private lateinit var driveName: TextView
+    private lateinit var statusEject: TextView
+
+    private lateinit var heroPanel: LinearLayout
+    private lateinit var poster: ImageView
+    private lateinit var discBadge: TextView
+    private lateinit var movieTitle: TextView
+    private lateinit var metaRow: LinearLayout
+    private lateinit var plot: TextView
+    private lateinit var warning: TextView
     private lateinit var playButton: TextView
-    private lateinit var ejectButton: TextView
     private lateinit var regionButton: TextView
-    private lateinit var titlesHeader: TextView
-    private lateinit var titlesList: LinearLayout
+    private lateinit var extrasHeader: TextView
+    private lateinit var extrasRow: LinearLayout
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -100,167 +120,294 @@ class MainActivity : Activity() {
 
     // ------------------------------------------------------------------ UI
 
+    private fun dp(v: Int) = Ui.dp(this, v)
+
+    /** kind: 0 = main (white), 1 = glass, 2 = accent */
+    private fun pill(label: String, kind: Int, onClick: () -> Unit): TextView = TextView(this).apply {
+        text = label
+        textSize = 18f
+        typeface = Typeface.DEFAULT_BOLD
+        gravity = Gravity.CENTER
+        setPadding(dp(30), dp(14), dp(30), dp(14))
+        setTextColor(if (kind == 0) 0xFF0A0E1A.toInt() else Ui.TEXT)
+        val normal = when (kind) { 0 -> 0xFFE8ECF4.toInt(); 2 -> Ui.ACCENT_DARK; else -> 0x33FFFFFF }
+        val focused = when (kind) { 0 -> 0xFFFFFFFF.toInt(); 2 -> Ui.ACCENT; else -> 0x66FFFFFF }
+        Ui.focusStyle(this, normal, focused, 40)
+        setOnClickListener { onClick() }
+    }
+
+    private fun chip(label: String, color: Int = 0x26FFFFFF, textColor: Int = Ui.TEXT) = TextView(this).apply {
+        text = label
+        textSize = 14f
+        setTextColor(textColor)
+        typeface = Typeface.DEFAULT_BOLD
+        setPadding(dp(14), dp(6), dp(14), dp(6))
+        background = Ui.rounded(this@MainActivity, color, 20)
+    }
+
     private fun buildUi() {
         val c = this
         val root = FrameLayout(c).apply {
-            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Ui.BG_TOP, Ui.BG_BOTTOM))
+            setBackgroundColor(Ui.BG_TOP)
             layoutDirection = View.LAYOUT_DIRECTION_RTL
         }
+
+        bgImage = ImageView(c).apply { scaleType = ImageView.ScaleType.CENTER_CROP; alpha = 0f }
+        root.addView(bgImage, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        root.addView(View(c).apply {
+            background = GradientDrawable(GradientDrawable.Orientation.RIGHT_LEFT,
+                intArrayOf(0xF20A0E1A.toInt(), 0xCC0A0E1A.toInt(), 0x800A0E1A.toInt()))
+        }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        root.addView(View(c).apply {
+            background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP,
+                intArrayOf(0xFF0A0E1A.toInt(), 0x000A0E1A))
+        }, FrameLayout.LayoutParams(MATCH_PARENT, dp(260), Gravity.BOTTOM))
+
         val col = LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(Ui.dp(c, 56), Ui.dp(c, 36), Ui.dp(c, 56), Ui.dp(c, 24))
+            setPadding(dp(56), dp(32), dp(56), dp(28))
         }
         root.addView(col, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
 
-        // Header
-        val header = Ui.row(c)
-        val logo = Ui.text(c, "💿", 40f).apply { setPadding(0, 0, 0, 0) }
-        val titles = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(c, 16), 0, Ui.dp(c, 16), 0) }
-        titles.addView(Ui.text(c, "مشغّل الأقراص", 30f, bold = true))
-        driveName = Ui.text(c, "Disc Player TV", 15f, Ui.SUB)
-        titles.addView(driveName)
-        header.addView(logo)
-        header.addView(titles)
-        col.addView(header)
+        // Top bar
+        val top = Ui.row(c)
+        top.addView(ImageView(c).apply { setImageResource(R.mipmap.ic_launcher) }, LinearLayout.LayoutParams(dp(40), dp(40)))
+        top.addView(Ui.text(c, "مشغّل الأقراص", 20f, bold = true).apply { setPadding(dp(12), 0, dp(16), 0) })
+        driveChip = chip("لا يوجد قارئ", 0x1FFFFFFF, Ui.SUB)
+        top.addView(driveChip)
+        top.addView(View(c), LinearLayout.LayoutParams(0, 1, 1f))
+        top.addView(pill("🛠  تشخيص", 1) { startActivity(Intent(this, DiagActivity::class.java)) }.apply {
+            textSize = 14f; setPadding(dp(18), dp(8), dp(18), dp(8))
+        })
+        col.addView(top)
 
-        // Status card
-        val card = Ui.row(c).apply {
-            background = Ui.rounded(c, Ui.CARD, 22)
-            setPadding(Ui.dp(c, 28), Ui.dp(c, 22), Ui.dp(c, 28), Ui.dp(c, 22))
-        }
-        statusIcon = Ui.text(c, "🔌", 42f)
-        val st = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(c, 20), 0, Ui.dp(c, 20), 0) }
-        statusTitle = Ui.text(c, "", 22f, bold = true)
-        statusDetail = Ui.text(c, "", 16f, Ui.SUB)
-        st.addView(statusTitle)
-        st.addView(statusDetail)
+        // Status panel (no drive / no disc / working)
+        statusPanel = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER }
+        statusIcon = Ui.text(c, "🔌", 76f).apply { gravity = Gravity.CENTER }
+        statusTitle = Ui.text(c, "", 32f, bold = true).apply { gravity = Gravity.CENTER }
+        statusDetail = Ui.text(c, "", 18f, Ui.SUB).apply { gravity = Gravity.CENTER; maxWidth = dp(760) }
         spinner = ProgressBar(c).apply { isIndeterminate = true; visibility = View.GONE }
-        card.addView(statusIcon)
-        card.addView(st, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        card.addView(spinner, LinearLayout.LayoutParams(Ui.dp(c, 40), Ui.dp(c, 40)))
-        col.addView(card, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = Ui.dp(c, 24) })
+        statusPanel.addView(statusIcon)
+        statusPanel.addView(statusTitle, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+        statusPanel.addView(statusDetail, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+        statusPanel.addView(spinner, LinearLayout.LayoutParams(dp(44), dp(44)).apply { topMargin = dp(20) })
+        val sb = Ui.row(c).apply { gravity = Gravity.CENTER }
+        sb.addView(pill("↻  إعادة الفحص", 1) { rescan() })
+        statusEject = pill("⏏  إخراج القرص", 1) { eject() }
+        sb.addView(statusEject, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(16) })
+        statusPanel.addView(sb, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(28) })
+        col.addView(statusPanel, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
 
-        // Buttons
-        val buttons = Ui.row(c)
-        playButton = Ui.button(c, "▶  تشغيل الفيلم", true) { DiscSession.titles.firstOrNull { it.isMain }?.let(::play) }
-        val rescan = Ui.button(c, "↻  إعادة الفحص", false) { rescan() }
-        regionButton = Ui.button(c, "🌍  ضبط منطقة القارئ", true) { askRegion() }
-        val diag = Ui.button(c, "🛠  تشخيص", false) { startActivity(Intent(this, DiagActivity::class.java)) }
-        ejectButton = Ui.button(c, "⏏  إخراج القرص", false) { eject() }
-        val lp = { LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = Ui.dp(c, 16) } }
-        buttons.addView(playButton, lp())
-        buttons.addView(rescan, lp())
-        buttons.addView(ejectButton, lp())
-        buttons.addView(regionButton, lp())
-        buttons.addView(diag, lp())
-        col.addView(buttons, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = Ui.dp(c, 22) })
-
-        titlesHeader = Ui.text(c, "محتوى القرص", 20f, Ui.SUB, true)
-        col.addView(titlesHeader, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = Ui.dp(c, 26) })
-
-        val scroll = ScrollView(c).apply { isFillViewport = true; clipToPadding = false }
-        titlesList = LinearLayout(c).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(Ui.dp(c, 8), Ui.dp(c, 8), Ui.dp(c, 8), Ui.dp(c, 8))
-            clipChildren = false
+        // Movie panel
+        heroPanel = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
+        val hero = Ui.row(c)
+        val posterFrame = FrameLayout(c).apply {
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(0xFF223566.toInt(), 0xFF141B30.toInt())).apply {
+                cornerRadius = dp(22).toFloat()
+            }
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: Outline) =
+                    outline.setRoundRect(0, 0, view.width, view.height, dp(22).toFloat())
+            }
+            clipToOutline = true
+            elevation = dp(16).toFloat()
         }
-        scroll.addView(titlesList)
-        col.addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = Ui.dp(c, 8) })
+        posterFrame.addView(Ui.text(c, "💿", 80f).apply { gravity = Gravity.CENTER }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        poster = ImageView(c).apply { scaleType = ImageView.ScaleType.CENTER_CROP; alpha = 0f }
+        posterFrame.addView(poster, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        hero.addView(posterFrame, LinearLayout.LayoutParams(dp(250), dp(375)))
+
+        val info = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(44), 0, 0, 0) }
+        discBadge = chip("", 0x334F8CFF, 0xFFB9CEFF.toInt())
+        info.addView(discBadge, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        movieTitle = Ui.text(c, "", 46f, bold = true).apply { maxLines = 2 }
+        info.addView(movieTitle, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
+        metaRow = Ui.row(c)
+        info.addView(metaRow, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(12) })
+        plot = Ui.text(c, "", 17f, 0xFFC9D1E3.toInt()).apply { maxLines = 4; setLineSpacing(0f, 1.25f) }
+        info.addView(plot, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(14) })
+        warning = Ui.text(c, "", 16f, Ui.GOLD, true).apply { visibility = View.GONE }
+        info.addView(warning, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
+
+        val buttons = Ui.row(c)
+        val gap = { LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(14) } }
+        playButton = pill("▶   تشغيل", 0) { DiscSession.titles.firstOrNull { it.isMain }?.let(::play) }
+        regionButton = pill("🌍  ضبط المنطقة", 2) { askRegion() }
+        buttons.addView(playButton, gap())
+        buttons.addView(regionButton, gap())
+        buttons.addView(pill("✎  اسم الفيلم", 1) { askName() }, gap())
+        buttons.addView(pill("⏏", 1) { eject() }, gap())
+        buttons.addView(pill("↻", 1) { rescan() }, gap())
+        info.addView(buttons, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(24) })
+        hero.addView(info, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        heroPanel.addView(hero, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = dp(24) })
+
+        extrasHeader = Ui.text(c, "عناوين أخرى في القرص", 17f, Ui.SUB, true)
+        heroPanel.addView(extrasHeader, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(12) })
+        val hs = HorizontalScrollView(c).apply { isHorizontalScrollBarEnabled = false; clipToPadding = false }
+        extrasRow = Ui.row(c).apply { setPadding(dp(6), dp(10), dp(6), dp(6)) }
+        hs.addView(extrasRow)
+        heroPanel.addView(hs, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        col.addView(heroPanel, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
 
         setContentView(root)
-        showDiscControls(false)
     }
 
     private fun setStatus(icon: String, title: String, detail: String, busy: Boolean) = runOnUiThread {
+        heroPanel.visibility = View.GONE
+        statusPanel.visibility = View.VISIBLE
+        bgImage.animate().alpha(0f).setDuration(300).start()
         statusIcon.text = icon
         statusTitle.text = title
         statusDetail.text = detail
         spinner.visibility = if (busy) View.VISIBLE else View.GONE
+        statusEject.visibility = if (DiscSession.scsi != null) View.VISIBLE else View.GONE
+        updateDriveChip()
     }
 
-    private fun showDiscControls(show: Boolean) {
-        val v = if (show) View.VISIBLE else View.GONE
-        playButton.visibility = v
-        titlesHeader.visibility = v
-        if (!show) titlesList.removeAllViews()
-        ejectButton.visibility = if (DiscSession.scsi != null) View.VISIBLE else View.GONE
-        regionButton.visibility = if (show && DiscSession.regionProblem) View.VISIBLE else View.GONE
+    private fun updateDriveChip() {
+        val s = DiscSession.scsi
+        driveChip.text = if (s != null) "●  ${s.vendor} ${s.product}".trim() else "لا يوجد قارئ"
+        driveChip.setTextColor(if (s != null) 0xFF7BE0A0.toInt() else Ui.SUB)
     }
 
-    private fun showNoDrive() = runOnUiThread {
-        driveName.text = "Disc Player TV"
-        showDiscControls(false)
+    private fun showNoDrive() =
         setStatus("🔌", "وصّل قارئ الأقراص", "وصّل القارئ بمنفذ USB في التلفاز. إذا كان الكيبل برأسين وصّل الاثنين.", false)
-    }
 
     private fun showTitles() = runOnUiThread {
-        val s = DiscSession.scsi
-        driveName.text = listOfNotNull(s?.vendor, s?.product).joinToString(" ").ifBlank { "قارئ USB" }
-        val name = DiscSession.label.replace('_', ' ').ifBlank { "قرص DVD" }
-        val lock = if (DiscSession.encrypted) "قرص أصلي محمي، تم فك الحماية ✓" else "قرص غير محمي"
-        setStatus("📀", name, "$lock · ${DiscSession.titles.size} عنوان", false)
-        showDiscControls(true)
-        titlesList.removeAllViews()
-        DiscSession.titles.forEachIndexed { i, t -> titlesList.addView(titleCard(t, i)) }
+        val main = DiscSession.titles.firstOrNull { it.isMain } ?: return@runOnUiThread
+        statusPanel.visibility = View.GONE
+        heroPanel.visibility = View.VISIBLE
+        updateDriveChip()
+
+        val label = DiscSession.label
+        val name = MovieLookup.savedName(this, label) ?: MovieLookup.cleanLabel(label)
+        discBadge.text = if (DiscSession.encrypted) "📀  DVD أصلي · تم فك الحماية" else "📀  DVD"
+        movieTitle.text = (name ?: label.replace('_', ' ')).ifBlank { "فيلم DVD" }.titleCase()
+        plot.text = ""
+        poster.setImageDrawable(null)
+        poster.alpha = 0f
+        bgImage.alpha = 0f
+        fillMeta(main, null)
+
         if (DiscSession.regionProblem) {
             val r = DiscSession.rpc
-            val disc = DiscSession.discRegions.joinToString("، ")
-            setStatus("🌍", "منطقة القارئ غير مضبوطة",
-                "القارئ ${if (r?.unset == true) "ما له منطقة" else "على المنطقة ${r?.region}"} والقرص للمنطقة $disc. اضغط \"ضبط منطقة القارئ\" وإلا الفيلم ما يشتغل.", false)
-            regionButton.requestFocus()
-        } else playButton.requestFocus()
+            warning.text = "⚠  منطقة القارئ ${if (r?.unset == true) "غير مضبوطة" else "${r?.region}"} والقرص للمنطقة " +
+                "${DiscSession.discRegions.joinToString("، ")}. اضبطها وإلا الفيلم ما يشتغل."
+            warning.visibility = View.VISIBLE
+            regionButton.visibility = View.VISIBLE
+        } else {
+            warning.visibility = View.GONE
+            regionButton.visibility = View.GONE
+        }
+
+        extrasRow.removeAllViews()
+        val others = DiscSession.titles.filter { !it.isMain }
+        extrasHeader.visibility = if (others.isEmpty()) View.GONE else View.VISIBLE
+        others.forEach { extrasRow.addView(extraCard(it)) }
+
+        (if (DiscSession.regionProblem) regionButton else playButton).requestFocus()
+        if (name != null) lookup(name)
     }
 
-    private fun askRegion() {
-        val s = DiscSession.scsi ?: return
-        val r = DiscSession.rpc
-        val regions = DiscSession.discRegions.ifEmpty { listOf(2) }
-        val target = if (2 in regions) 2 else regions.first()
+    private fun fillMeta(t: DiscTitle, m: MovieInfo?) {
+        metaRow.removeAllViews()
+        val items = mutableListOf<String>()
+        m?.year?.takeIf { it.isNotBlank() }?.let { items += it }
+        if (t.durationMs > 0) items += "⏱ ${Ui.formatTime(t.durationMs)}"
+        m?.genre?.takeIf { it.isNotBlank() }?.let { items += it }
+        if (t.audio.any { "5.1" in it }) items += "5.1"
+        if (t.audio.isNotEmpty()) items += "🔊 " + t.audio.map { it.substringBefore(" ·") }.distinct().joinToString("، ")
+        if (t.subs.isNotEmpty()) items += "💬 " + t.subs.distinct().take(4).joinToString("، ")
+        items.forEach {
+            metaRow.addView(chip(it), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(10) })
+        }
+    }
+
+    private fun lookup(name: String) {
+        val gen = ++lookupGen
+        net.execute {
+            val m = runCatching { MovieLookup.search(name) }.getOrNull()
+            val bmp = m?.let { runCatching { MovieLookup.poster(this, it.posterUrl) }.getOrNull() }
+            val blur = bmp?.let { blurred(it) }
+            DLog.add("poster lookup '$name' -> ${m?.title ?: "not found"}")
+            runOnUiThread {
+                if (gen != lookupGen || destroyed) return@runOnUiThread
+                val main = DiscSession.titles.firstOrNull { it.isMain } ?: return@runOnUiThread
+                if (m != null) {
+                    movieTitle.text = m.title
+                    plot.text = m.plot
+                    fillMeta(main, m)
+                }
+                if (bmp != null) {
+                    poster.setImageBitmap(bmp)
+                    poster.animate().alpha(1f).setDuration(500).start()
+                    bgImage.setImageBitmap(blur)
+                    bgImage.animate().alpha(0.6f).setDuration(800).start()
+                }
+            }
+        }
+    }
+
+    private fun blurred(b: Bitmap): Bitmap {
+        val small = Bitmap.createScaledBitmap(b, 16, 24, true)
+        val mid = Bitmap.createScaledBitmap(small, 64, 96, true)
+        return Bitmap.createScaledBitmap(mid, 320, 480, true)
+    }
+
+    private fun String.titleCase() = split(' ').joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
+
+    private fun extraCard(t: DiscTitle): View {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(16), dp(22), dp(16))
+            Ui.focusStyle(this, 0x1FFFFFFF, 0x40FFFFFF, 18)
+            setOnClickListener { play(t) }
+        }
+        card.addView(Ui.text(this, "▶  عنوان ${t.vts}", 17f, bold = true))
+        card.addView(Ui.text(this, "⏱ ${Ui.formatTime(t.durationMs)}  ·  %.1f GB".format(t.sizeBytes / 1_073_741_824.0), 14f, Ui.SUB))
+        card.layoutParams = LinearLayout.LayoutParams(dp(240), WRAP_CONTENT).apply { marginEnd = dp(16) }
+        return card
+    }
+
+    private fun askName() {
+        val input = EditText(this).apply {
+            setText(movieTitle.text)
+            inputType = InputType.TYPE_CLASS_TEXT
+            setSelectAllOnFocus(true)
+        }
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("ضبط منطقة القارئ على $target؟")
-            .setMessage("قارئ DVD يشغّل أفلام منطقة وحدة فقط. هذا القرص للمنطقة ${regions.joinToString("، ")} (الخليج = 2).\n\n" +
-                "تغيير المنطقة مسموح عدد محدود من المرات (المتبقي: ${r?.changesLeft ?: "?"}). بعد آخر مرة تثبت المنطقة نهائياً.")
-            .setPositiveButton("اضبط") { _, _ ->
-                worker.execute {
-                    val ok = s.setRegion(target)
-                    runOnUiThread {
-                        Toast.makeText(this, if (ok) "تم ضبط المنطقة $target" else "فشل ضبط المنطقة: ${s.senseText()}", Toast.LENGTH_LONG).show()
-                        rescan()
-                    }
+            .setTitle("اكتب اسم الفيلم (بالإنجليزي) لجلب صورته")
+            .setView(input)
+            .setPositiveButton("بحث") { _, _ ->
+                val n = input.text.toString().trim()
+                if (n.isNotEmpty()) {
+                    MovieLookup.saveName(this, DiscSession.label, n)
+                    movieTitle.text = n
+                    lookup(n)
                 }
             }
             .setNegativeButton("إلغاء", null)
             .show()
     }
 
-    private fun titleCard(t: DiscTitle, index: Int): View {
-        val c = this
-        val card = Ui.row(c).apply {
-            setPadding(Ui.dp(c, 24), Ui.dp(c, 18), Ui.dp(c, 24), Ui.dp(c, 18))
-            Ui.focusStyle(this, Ui.CARD, Ui.CARD_FOCUS)
-            setOnClickListener { play(t) }
-        }
-        val badge = Ui.text(c, if (t.isMain) "★" else "${index + 1}", 22f, if (t.isMain) Ui.GOLD else Ui.TEXT, true).apply {
-            gravity = Gravity.CENTER
-            background = Ui.rounded(c, if (t.isMain) 0x33FFC857 else 0x22FFFFFF, 30)
-        }
-        card.addView(badge, LinearLayout.LayoutParams(Ui.dp(c, 54), Ui.dp(c, 54)))
-        val texts = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPadding(Ui.dp(c, 20), 0, Ui.dp(c, 20), 0) }
-        val name = if (t.isMain) "الفيلم الرئيسي" else "عنوان ${t.vts}"
-        texts.addView(Ui.text(c, name, 20f, bold = true))
-        val gb = "%.2f GB".format(t.sizeBytes / 1_073_741_824.0)
-        texts.addView(Ui.text(c, "⏱ ${Ui.formatTime(t.durationMs)}   ·   $gb", 15f, Ui.SUB))
-        if (t.audio.isNotEmpty()) texts.addView(Ui.text(c, "🔊 " + t.audio.joinToString("،  "), 14f, Ui.SUB))
-        if (t.subs.isNotEmpty()) texts.addView(Ui.text(c, "💬 " + t.subs.distinct().joinToString("،  "), 14f, Ui.SUB))
-        card.addView(texts, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        card.addView(Ui.text(c, "▶", 22f, Ui.ACCENT))
-        card.layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = Ui.dp(c, 14) }
-        return card
-    }
-
     private fun play(t: DiscTitle) {
         if (DiscSession.server == null) return
         startActivity(Intent(this, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_VTS, t.vts))
+    }
+
+    /** Sample disc used only for screenshots (adb: --ez demo true). */
+    private fun loadDemo() {
+        DiscSession.label = intent.getStringExtra("label") ?: "NIGHT_OF_THE_LIVING_DEAD"
+        DiscSession.encrypted = true
+        DiscSession.titles = listOf(
+            DiscTitle(1, listOf(Extent(0, 2_400_000)), 5_760_000,
+                listOf("الإنجليزية · AC3 · 5.1", "العربية · AC3 · ستيريو"), listOf("العربية", "الإنجليزية", "الفرنسية")).apply { isMain = true },
+            DiscTitle(3, listOf(Extent(0, 210_000)), 725_000, listOf("الإنجليزية · AC3 · ستيريو"), emptyList()),
+            DiscTitle(4, listOf(Extent(0, 40_000)), 154_000, listOf("الإنجليزية · AC3 · ستيريو"), emptyList()),
+            DiscTitle(5, listOf(Extent(0, 90_000)), 312_000, listOf("الإنجليزية · AC3 · ستيريو"), emptyList()),
+        )
+        showTitles()
     }
 
     // ----------------------------------------------------------- USB flow
@@ -294,7 +441,6 @@ class MainActivity : Activity() {
             if (s == null) { runOnUiThread { nextDevice() }; return@execute }
             DiscSession.scsi = s
             pending.clear()
-            runOnUiThread { driveName.text = "${s.vendor} ${s.product}".trim(); showDiscControls(false) }
             waitAndLoadOnWorker(generation)
         }
     }
@@ -333,6 +479,7 @@ class MainActivity : Activity() {
             DiscSession.loadDisc()
         } catch (e: Exception) {
             Log.e(TAG, "parse failed", e)
+            DLog.add("parse failed: ${e.message}")
             DiscSession.closeDisc()
             setStatus("⚠️", "هذا ليس قرص أفلام DVD", "التطبيق يشغّل أقراص DVD-Video. (${e.message})", false)
             return
@@ -341,33 +488,41 @@ class MainActivity : Activity() {
             setStatus("⚠️", "ما فيه أفلام على القرص", "", false)
             return
         }
+        DLog.add("disc '${DiscSession.label}' CSS=${DiscSession.encrypted}, ${DiscSession.titles.size} titles")
         showTitles()
     }
 
-    /** Sample disc used only for screenshots (adb: --ez demo true). */
-    private fun loadDemo() {
-        DiscSession.label = "SAMPLE_MOVIE"
-        DiscSession.encrypted = true
-        DiscSession.titles = listOf(
-            DiscTitle(1, listOf(Extent(0, 3_200_000)), 5_322_000,
-                listOf("الإنجليزية · AC3 · 5.1", "العربية · AC3 · ستيريو"), listOf("العربية", "الإنجليزية", "الفرنسية")).apply { isMain = true },
-            DiscTitle(3, listOf(Extent(0, 210_000)), 725_000, listOf("الإنجليزية · AC3 · ستيريو"), emptyList()),
-            DiscTitle(4, listOf(Extent(0, 40_000)), 154_000, listOf("الإنجليزية · AC3 · ستيريو"), emptyList()),
-        )
-        showTitles()
+    private fun askRegion() {
+        val s = DiscSession.scsi ?: return
+        val r = DiscSession.rpc
+        val regions = DiscSession.discRegions.ifEmpty { listOf(2) }
+        val target = if (2 in regions) 2 else regions.first()
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("ضبط منطقة القارئ على $target؟")
+            .setMessage("قارئ DVD يشغّل أفلام منطقة وحدة فقط. هذا القرص للمنطقة ${regions.joinToString("، ")} (الخليج = 2).\n\n" +
+                "تغيير المنطقة مسموح عدد محدود من المرات (المتبقي: ${r?.changesLeft ?: "?"}). بعد آخر مرة تثبت المنطقة نهائياً.")
+            .setPositiveButton("اضبط") { _, _ ->
+                worker.execute {
+                    val ok = s.setRegion(target)
+                    runOnUiThread {
+                        Toast.makeText(this, if (ok) "تم ضبط المنطقة $target" else "فشل ضبط المنطقة: ${s.senseText()}", Toast.LENGTH_LONG).show()
+                        rescan()
+                    }
+                }
+            }
+            .setNegativeButton("إلغاء", null)
+            .show()
     }
 
     private fun rescan() {
         generation++
         worker.execute { DiscSession.closeDisc() }
-        runOnUiThread { showDiscControls(false) }
         if (DiscSession.scsi == null) connect() else waitAndLoad()
     }
 
     private fun eject() {
         val s = DiscSession.scsi ?: return
         generation++
-        runOnUiThread { showDiscControls(false) }
         setStatus("⏏", "جاري إخراج القرص…", "", true)
         worker.execute {
             DiscSession.closeDisc()
