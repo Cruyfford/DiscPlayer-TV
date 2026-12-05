@@ -43,6 +43,18 @@ jobs:
             adb shell input keyevent KEYCODE_DPAD_DOWN
             sleep 2
             adb exec-out screencap -p > shots/3_title_focused.png
+            adb shell am force-stop com.cruyfford.discplayer
+            adb shell am start -n com.cruyfford.discplayer/.MainActivity --ez demo true --es play_url "https://download.blender.org/peach/bigbuckbunny_movies/BigBuckBunny_320x180.mp4"
+            sleep 25
+            adb shell input keyevent KEYCODE_DPAD_DOWN
+            sleep 2
+            adb exec-out screencap -p > shots/5_player.png
+            adb shell input keyevent KEYCODE_MENU
+            sleep 3
+            adb exec-out screencap -p > shots/6_player_panel.png
+            adb shell input keyevent KEYCODE_BACK
+            adb shell input keyevent KEYCODE_BACK
+            adb shell input keyevent KEYCODE_BACK
             adb shell am start -n com.cruyfford.discplayer/.DiagActivity
             sleep 3
             adb exec-out screencap -p > shots/4_diag.png

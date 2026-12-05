@@ -511,6 +511,9 @@ class MainActivity : Activity() {
         )
         DiscSession.titles.forEachIndexed { i, t -> t.id = i + 1 }
         showTitles()
+        intent.getStringExtra("play_url")?.let { url ->
+            startActivity(Intent(this, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_VTS, 1).putExtra("url", url))
+        }
     }
 
     // ----------------------------------------------------------- USB flow
