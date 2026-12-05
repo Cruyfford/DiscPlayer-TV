@@ -48,6 +48,15 @@ class MainActivity : Activity() {
     private val pending = ArrayDeque<UsbDevice>()
 
     private lateinit var bgImage: ImageView
+    private lateinit var clock: TextView
+    private var posterBmp: Bitmap? = null
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val clockTick = object : Runnable {
+        override fun run() {
+            clock.text = java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(java.util.Date())
+            handler.postDelayed(this, 15_000)
+        }
+    }
     private lateinit var driveChip: TextView
     private lateinit var regionChip: TextView
 
@@ -97,6 +106,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         usb = getSystemService(Context.USB_SERVICE) as UsbManager
+        Ui.fullscreen(window)
         buildUi()
         val filter = IntentFilter().apply {
             addAction(ACTION_PERMISSION)
@@ -106,6 +116,22 @@ class MainActivity : Activity() {
         ContextCompat.registerReceiver(this, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
         if (intent.getBooleanExtra("demo", false)) { loadDemo(); return }
         if (DiscSession.ready) showTitles() else connect()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) Ui.fullscreen(window)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        clockTick.run()
+        if (heroPanel.visibility == View.VISIBLE) refreshCards()
+    }
+
+    override fun onPause() {
+        handler.removeCallbacks(clockTick)
+        super.onPause()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -167,7 +193,7 @@ class MainActivity : Activity() {
 
         val col = LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(56), dp(32), dp(56), dp(28))
+            setPadding(dp(48), dp(27), dp(48), dp(20))
         }
         root.addView(col, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
 
@@ -180,8 +206,10 @@ class MainActivity : Activity() {
         regionChip = chip("", 0x1FFFFFFF, Ui.SUB).apply { visibility = View.GONE }
         top.addView(regionChip, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(10) })
         top.addView(View(c), LinearLayout.LayoutParams(0, 1, 1f))
-        top.addView(pill("🛠  تشخيص", 1) { startActivity(Intent(this, DiagActivity::class.java)) }.apply {
-            textSize = 14f; setPadding(dp(18), dp(8), dp(18), dp(8))
+        clock = Ui.text(c, "", 22f, bold = true).apply { setPaddingRelative(0, 0, dp(18), 0) }
+        top.addView(clock)
+        top.addView(pill("🛠", 1) { startActivity(Intent(this, DiagActivity::class.java)) }.apply {
+            textSize = 16f; setPadding(dp(16), dp(8), dp(16), dp(8))
         })
         col.addView(top)
 
@@ -217,7 +245,8 @@ class MainActivity : Activity() {
         posterFrame.addView(posterHolder, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         poster = ImageView(c).apply { scaleType = ImageView.ScaleType.CENTER_CROP; alpha = 0f }
         posterFrame.addView(poster, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        hero.addView(posterFrame, LinearLayout.LayoutParams(dp(230), MATCH_PARENT))
+        val ph = (resources.displayMetrics.heightPixels * 0.46).toInt()
+        hero.addView(posterFrame, LinearLayout.LayoutParams(ph * 2 / 3, ph))
 
         val info = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPaddingRelative(dp(44), 0, 0, 0) }
         discBadge = chip("", 0x334F8CFF, 0xFFB9CEFF.toInt())
@@ -306,6 +335,7 @@ class MainActivity : Activity() {
         arTitle.visibility = View.GONE
         poster.setImageDrawable(null)
         poster.alpha = 0f
+        posterBmp = null
         posterHolder.visibility = View.VISIBLE
         bgImage.alpha = 0f
         fillMeta(main, null)
@@ -321,11 +351,8 @@ class MainActivity : Activity() {
             regionButton.visibility = View.GONE
         }
 
-        extrasRow.removeAllViews()
-        val others = DiscSession.titles.filter { it !== main || it.episode > 0 }
         extrasHeader.text = if (eps > 0) "الحلقات" else "عناوين أخرى في القرص"
-        extrasHeader.visibility = if (others.isEmpty()) View.GONE else View.VISIBLE
-        others.forEach { extrasRow.addView(extraCard(it)) }
+        refreshCards()
 
         (if (DiscSession.regionProblem) regionButton else playButton).requestFocus()
         if (name != null) lookup(name)
@@ -363,6 +390,8 @@ class MainActivity : Activity() {
                     fillMeta(main, m)
                 }
                 if (bmp != null) {
+                    posterBmp = bmp
+                    refreshCards()
                     poster.scaleType = if (bmp.width > bmp.height) ImageView.ScaleType.FIT_CENTER else ImageView.ScaleType.CENTER_CROP
                     posterHolder.visibility = View.GONE
                     poster.setImageBitmap(bmp)
@@ -385,16 +414,61 @@ class MainActivity : Activity() {
 
     private fun String.titleCase() = split(' ').joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }
 
+    private fun refreshCards() {
+        val main = mainTitle() ?: return
+        val r = Resume.get(this, main)
+        playButton.text = when {
+            r > 0 -> "▶   متابعة من ${Ui.formatTime(r)}"
+            main.episode > 0 -> "▶   الحلقة 1"
+            else -> "▶   تشغيل"
+        }
+        val hadFocus = extrasRow.findFocus()?.let { extrasRow.indexOfChild(it) } ?: -1
+        extrasRow.removeAllViews()
+        val others = DiscSession.titles.filter { it !== main || it.episode > 0 }
+        extrasHeader.visibility = if (others.isEmpty()) View.GONE else View.VISIBLE
+        others.forEach { extrasRow.addView(extraCard(it)) }
+        if (hadFocus >= 0 && hadFocus < extrasRow.childCount) extrasRow.getChildAt(hadFocus).requestFocus()
+    }
+
+    /** Wide card with the poster as artwork, title, duration and how far it was watched. */
     private fun extraCard(t: DiscTitle): View {
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(12), dp(20), dp(12))
-            Ui.focusStyle(this, 0x1FFFFFFF, 0x40FFFFFF, 18)
+        val w = dp(260)
+        val h = dp(118)
+        val card = FrameLayout(this).apply {
+            Ui.focusStyle(this, 0xFF1A2238.toInt(), 0xFF243156.toInt(), 18)
+            outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
+            clipToOutline = true
             setOnClickListener { play(t) }
         }
-        card.addView(Ui.text(this, "▶  ${t.displayName}", 17f, bold = true))
-        card.addView(Ui.text(this, "⏱ ${Ui.formatTime(t.durationMs)}  ·  %.1f GB".f(t.sizeBytes / 1_073_741_824.0), 14f, Ui.SUB))
-        card.layoutParams = LinearLayout.LayoutParams(dp(210), WRAP_CONTENT).apply { marginEnd = dp(14) }
+        posterBmp?.let { b ->
+            card.addView(ImageView(this).apply {
+                setImageBitmap(b)
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                alpha = 0.45f
+            }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        }
+        card.addView(View(this).apply {
+            background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(0xF00A0E1A.toInt(), 0x400A0E1A))
+        }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        val texts = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.BOTTOM
+            setPadding(dp(18), dp(12), dp(18), dp(14))
+        }
+        texts.addView(Ui.text(this, "▶  ${t.displayName}", 19f, bold = true))
+        texts.addView(Ui.text(this, "⏱ ${Ui.formatTime(t.durationMs)}", 14f, 0xFFC9D1E3.toInt()))
+        card.addView(texts, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        val r = Resume.get(this, t)
+        if (r > 0 && t.durationMs > 0) {
+            val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+                max = 1000
+                progress = (r * 1000 / t.durationMs).toInt().coerceIn(0, 1000)
+                progressTintList = android.content.res.ColorStateList.valueOf(Ui.ACCENT)
+                layoutDirection = View.LAYOUT_DIRECTION_LTR
+            }
+            card.addView(bar, FrameLayout.LayoutParams(MATCH_PARENT, dp(6), Gravity.BOTTOM))
+        }
+        card.layoutParams = LinearLayout.LayoutParams(w, h).apply { marginEnd = dp(18) }
         return card
     }
 

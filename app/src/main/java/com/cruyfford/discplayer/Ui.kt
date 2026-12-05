@@ -77,6 +77,15 @@ object Ui {
         return if (h > 0) "%d:%02d:%02d".f(h, m, sec) else "%02d:%02d".f(m, sec)
     }
 
+    /** Edge-to-edge: hide the status and navigation bars. */
+    @Suppress("DEPRECATION")
+    fun fullscreen(w: android.view.Window) {
+        w.addFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN)
+        w.decorView.systemUiVisibility = (View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_FULLSCREEN or
+            View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+            View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_LAYOUT_STABLE)
+    }
+
     fun row(c: Context) = LinearLayout(c).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL

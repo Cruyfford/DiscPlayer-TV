@@ -61,6 +61,8 @@ class PlayerActivity : Activity() {
         }
     }
     private var autoSubsDone = false
+    private var resumeAt = 0L
+    private var ended = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -70,6 +72,8 @@ class PlayerActivity : Activity() {
         val server = DiscSession.server
         if (t == null || server == null) { finish(); return }
         title = t
+        resumeAt = Resume.get(this, t)
+        Ui.fullscreen(window)
 
         val root = FrameLayout(this).apply { setBackgroundColor(0xFF000000.toInt()); layoutDirection = View.LAYOUT_DIRECTION_RTL }
         val videoLayout = VLCVideoLayout(this)
@@ -89,12 +93,18 @@ class PlayerActivity : Activity() {
             when (e.type) {
                 MediaPlayer.Event.Playing -> {
                     loading.visibility = View.GONE
+                    if (resumeAt > 0) {
+                        val at = resumeAt; resumeAt = 0
+                        if (player.length > 0) player.setTime(at)
+                        else if (title.durationMs > 0) player.position = at.toFloat() / title.durationMs
+                        Toast.makeText(this, "متابعة من ${Ui.formatTime(at)}", Toast.LENGTH_SHORT).show()
+                    }
                     stateIcon.text = "▶"
                     if (!autoSubsDone) { autoSubsDone = true; handler.postDelayed({ autoSelectArabic() }, 2500) }
                 }
                 MediaPlayer.Event.Paused -> stateIcon.text = "❚❚"
                 MediaPlayer.Event.Buffering -> loading.visibility = if (e.buffering < 100f) View.VISIBLE else View.GONE
-                MediaPlayer.Event.EndReached -> finish()
+                MediaPlayer.Event.EndReached -> { ended = true; Resume.save(this, title, 0, 0); finish() }
                 MediaPlayer.Event.EncounteredError -> {
                     DLog.add("VLC: EncounteredError")
                     Toast.makeText(this, "تعذّر تشغيل الفيلم", Toast.LENGTH_LONG).show()
@@ -282,6 +292,7 @@ class PlayerActivity : Activity() {
 
     override fun onStop() {
         super.onStop()
+        if (::player.isInitialized && !ended && loading.visibility != View.VISIBLE) Resume.save(this, title, currentMs(), lengthMs())
         if (::player.isInitialized && player.isPlaying) player.pause()
     }
 
