@@ -61,6 +61,7 @@ class MainActivity : Activity() {
     private lateinit var poster: ImageView
     private lateinit var discBadge: TextView
     private lateinit var movieTitle: TextView
+    private lateinit var arTitle: TextView
     private lateinit var metaRow: LinearLayout
     private lateinit var plot: TextView
     private lateinit var warning: TextView
@@ -218,6 +219,8 @@ class MainActivity : Activity() {
         info.addView(discBadge, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
         movieTitle = Ui.text(c, "", 46f, bold = true).apply { maxLines = 2 }
         info.addView(movieTitle, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
+        arTitle = Ui.text(c, "", 24f, 0xFFB9CEFF.toInt(), true).apply { visibility = View.GONE }
+        info.addView(arTitle, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         metaRow = Ui.row(c)
         info.addView(metaRow, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(12) })
         plot = Ui.text(c, "", 17f, 0xFFC9D1E3.toInt()).apply { maxLines = 4; setLineSpacing(0f, 1.25f) }
@@ -281,6 +284,7 @@ class MainActivity : Activity() {
         discBadge.text = if (DiscSession.encrypted) "📀  DVD أصلي · تم فك الحماية" else "📀  DVD"
         movieTitle.text = (name ?: label.replace('_', ' ')).ifBlank { "فيلم DVD" }.titleCase()
         plot.text = ""
+        arTitle.visibility = View.GONE
         poster.setImageDrawable(null)
         poster.alpha = 0f
         bgImage.alpha = 0f
@@ -332,6 +336,8 @@ class MainActivity : Activity() {
                 val main = DiscSession.titles.firstOrNull { it.isMain } ?: return@runOnUiThread
                 if (m != null) {
                     movieTitle.text = m.title
+                    arTitle.text = m.arabicTitle
+                    arTitle.visibility = if (m.arabicTitle.isBlank()) View.GONE else View.VISIBLE
                     plot.text = m.plot
                     fillMeta(main, m)
                 }

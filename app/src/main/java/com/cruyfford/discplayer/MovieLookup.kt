@@ -11,6 +11,7 @@ import java.net.URLEncoder
 
 data class MovieInfo(
     val title: String,
+    val arabicTitle: String = "",
     val year: String,
     val genre: String,
     val plot: String,
@@ -41,11 +42,53 @@ object MovieLookup {
     fun saveName(c: Context, label: String, name: String) =
         c.getSharedPreferences("names", 0).edit().putString(label, name).apply()
 
+    /** iTunes first (sharp posters), then Wikipedia; Arabic title and summary from Arabic Wikipedia when available. */
     fun search(query: String): MovieInfo? {
+        val ti = runCatching { itunes(query) }.getOrNull()
+        val wiki = runCatching { wikipedia(query) }.getOrNull()
+        if (ti == null) return wiki
+        if (wiki == null) return ti
+        return ti.copy(
+            arabicTitle = wiki.arabicTitle,
+            plot = if (wiki.plot.any { c -> c in '\u0600'..'\u06FF' } || ti.plot.isBlank()) wiki.plot else ti.plot,
+        )
+    }
+
+    private fun wikipedia(query: String): MovieInfo? {
+        val q = URLEncoder.encode("$query film", "UTF-8")
+        val js = getJson("https://en.wikipedia.org/w/api.php?action=query&format=json&formatversion=2&generator=search" +
+            "&gsrsearch=$q&gsrlimit=1&prop=pageimages%7Cextracts%7Cdescription%7Clanglinks&piprop=thumbnail&pithumbsize=600" +
+            "&pilicense=any&exintro=1&explaintext=1&exsentences=4&lllang=ar") ?: return null
+        val page = js.optJSONObject("query")?.optJSONArray("pages")?.optJSONObject(0)
+        if (page == null) { DLog.add("wiki: no match for '$query'"); return null }
+        val title = page.optString("title").replace(Regex(" \\(.*film\\)$"), "")
+        val desc = page.optString("description")
+        val year = Regex("(19|20)\\d\\d").find(desc)?.value ?: ""
+        var plot = page.optString("extract")
+        var arTitle = ""
+        page.optJSONArray("langlinks")?.optJSONObject(0)?.optString("title")?.takeIf { it.isNotBlank() }?.let { ar ->
+            arTitle = ar.replace(Regex(" \\(.*\\)$"), "")
+            val t = URLEncoder.encode(ar, "UTF-8")
+            getJson("https://ar.wikipedia.org/w/api.php?action=query&format=json&formatversion=2&prop=extracts" +
+                "&exintro=1&explaintext=1&exsentences=4&titles=$t")
+                ?.optJSONObject("query")?.optJSONArray("pages")?.optJSONObject(0)?.optString("extract")
+                ?.takeIf { it.isNotBlank() }?.let { plot = it }
+        }
+        return MovieInfo(
+            title = title,
+            arabicTitle = arTitle,
+            year = year,
+            genre = "",
+            plot = plot,
+            posterUrl = page.optJSONObject("thumbnail")?.optString("source") ?: "",
+        )
+    }
+
+    private fun itunes(query: String): MovieInfo? {
         val q = URLEncoder.encode(query, "UTF-8")
-        val js = getJson("https://itunes.apple.com/search?term=$q&media=movie&entity=movie&limit=1&country=us") ?: return null
+        val js = getJson("https://itunes.apple.com/search?term=$q&media=movie&limit=1") ?: return null
         val r = js.optJSONArray("results")?.optJSONObject(0)
-        if (r == null) { DLog.add("no match for '$query'"); return null }
+        if (r == null) { DLog.add("itunes: no match for '$query'"); return null }
         var plot = r.optString("longDescription", r.optString("shortDescription", ""))
         // Prefer an Arabic description when the Saudi store has one.
         val id = r.optLong("trackId", 0)
