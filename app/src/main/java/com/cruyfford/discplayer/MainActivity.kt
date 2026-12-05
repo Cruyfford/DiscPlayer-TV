@@ -156,7 +156,7 @@ class MainActivity : Activity() {
         textSize = 18f
         typeface = Typeface.DEFAULT_BOLD
         gravity = Gravity.CENTER
-        setPadding(dp(30), dp(14), dp(30), dp(14))
+        setPadding(dp(28), dp(11), dp(28), dp(11))
         setTextColor(if (kind == 0) 0xFF0A0E1A.toInt() else Ui.TEXT)
         val normal = when (kind) { 0 -> 0xFFE8ECF4.toInt(); 2 -> Ui.ACCENT_DARK; else -> 0x33FFFFFF }
         val focused = when (kind) { 0 -> 0xFFFFFFFF.toInt(); 2 -> Ui.ACCENT; else -> 0x66FFFFFF }
@@ -245,13 +245,13 @@ class MainActivity : Activity() {
         posterFrame.addView(posterHolder, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         poster = ImageView(c).apply { scaleType = ImageView.ScaleType.CENTER_CROP; alpha = 0f }
         posterFrame.addView(poster, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        val ph = (resources.displayMetrics.heightPixels * 0.46).toInt()
+        val ph = (resources.displayMetrics.heightPixels * 0.48).toInt()
         hero.addView(posterFrame, LinearLayout.LayoutParams(ph * 2 / 3, ph))
 
         val info = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL; setPaddingRelative(dp(44), 0, 0, 0) }
         discBadge = chip("", 0x334F8CFF, 0xFFB9CEFF.toInt())
         info.addView(discBadge, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
-        movieTitle = Ui.text(c, "", 40f, bold = true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
+        movieTitle = Ui.text(c, "", 36f, bold = true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
         info.addView(movieTitle, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
         arTitle = Ui.text(c, "", 22f, 0xFFB9CEFF.toInt(), true).apply { visibility = View.GONE; maxLines = 1 }
         info.addView(arTitle, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
@@ -269,11 +269,11 @@ class MainActivity : Activity() {
         buttons.addView(pill("✎  اسم الفيلم", 1) { askName() }, gap())
         buttons.addView(pill("⏏", 1) { eject() }, gap())
         buttons.addView(pill("↻", 1) { rescan() }, gap())
-        info.addView(buttons, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(20) })
+        info.addView(buttons, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(16) })
         plot = Ui.text(c, "", 16f, 0xFFC9D1E3.toInt()).apply {
-            maxLines = 3; ellipsize = android.text.TextUtils.TruncateAt.END; setLineSpacing(0f, 1.2f)
+            maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; setLineSpacing(0f, 1.15f)
         }
-        info.addView(plot, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(18) })
+        info.addView(plot, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(14) })
         hero.addView(info, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         heroPanel.addView(hero, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = dp(20) })
 
