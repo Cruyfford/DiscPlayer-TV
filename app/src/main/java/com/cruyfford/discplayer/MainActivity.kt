@@ -1,6 +1,8 @@
 package com.cruyfford.discplayer
 
 import android.app.Activity
+import android.app.AlertDialog
+import android.widget.Toast
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -44,6 +46,7 @@ class MainActivity : Activity() {
     private lateinit var driveName: TextView
     private lateinit var playButton: TextView
     private lateinit var ejectButton: TextView
+    private lateinit var regionButton: TextView
     private lateinit var titlesHeader: TextView
     private lateinit var titlesList: LinearLayout
 
@@ -141,11 +144,15 @@ class MainActivity : Activity() {
         val buttons = Ui.row(c)
         playButton = Ui.button(c, "▶  تشغيل الفيلم", true) { DiscSession.titles.firstOrNull { it.isMain }?.let(::play) }
         val rescan = Ui.button(c, "↻  إعادة الفحص", false) { rescan() }
+        regionButton = Ui.button(c, "🌍  ضبط منطقة القارئ", true) { askRegion() }
+        val diag = Ui.button(c, "🛠  تشخيص", false) { startActivity(Intent(this, DiagActivity::class.java)) }
         ejectButton = Ui.button(c, "⏏  إخراج القرص", false) { eject() }
         val lp = { LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = Ui.dp(c, 16) } }
         buttons.addView(playButton, lp())
         buttons.addView(rescan, lp())
         buttons.addView(ejectButton, lp())
+        buttons.addView(regionButton, lp())
+        buttons.addView(diag, lp())
         col.addView(buttons, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = Ui.dp(c, 22) })
 
         titlesHeader = Ui.text(c, "محتوى القرص", 20f, Ui.SUB, true)
@@ -177,6 +184,7 @@ class MainActivity : Activity() {
         titlesHeader.visibility = v
         if (!show) titlesList.removeAllViews()
         ejectButton.visibility = if (DiscSession.scsi != null) View.VISIBLE else View.GONE
+        regionButton.visibility = if (show && DiscSession.regionProblem) View.VISIBLE else View.GONE
     }
 
     private fun showNoDrive() = runOnUiThread {
@@ -194,7 +202,35 @@ class MainActivity : Activity() {
         showDiscControls(true)
         titlesList.removeAllViews()
         DiscSession.titles.forEachIndexed { i, t -> titlesList.addView(titleCard(t, i)) }
-        playButton.requestFocus()
+        if (DiscSession.regionProblem) {
+            val r = DiscSession.rpc
+            val disc = DiscSession.discRegions.joinToString("، ")
+            setStatus("🌍", "منطقة القارئ غير مضبوطة",
+                "القارئ ${if (r?.unset == true) "ما له منطقة" else "على المنطقة ${r?.region}"} والقرص للمنطقة $disc. اضغط \"ضبط منطقة القارئ\" وإلا الفيلم ما يشتغل.", false)
+            regionButton.requestFocus()
+        } else playButton.requestFocus()
+    }
+
+    private fun askRegion() {
+        val s = DiscSession.scsi ?: return
+        val r = DiscSession.rpc
+        val regions = DiscSession.discRegions.ifEmpty { listOf(2) }
+        val target = if (2 in regions) 2 else regions.first()
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("ضبط منطقة القارئ على $target؟")
+            .setMessage("قارئ DVD يشغّل أفلام منطقة وحدة فقط. هذا القرص للمنطقة ${regions.joinToString("، ")} (الخليج = 2).\n\n" +
+                "تغيير المنطقة مسموح عدد محدود من المرات (المتبقي: ${r?.changesLeft ?: "?"}). بعد آخر مرة تثبت المنطقة نهائياً.")
+            .setPositiveButton("اضبط") { _, _ ->
+                worker.execute {
+                    val ok = s.setRegion(target)
+                    runOnUiThread {
+                        Toast.makeText(this, if (ok) "تم ضبط المنطقة $target" else "فشل ضبط المنطقة: ${s.senseText()}", Toast.LENGTH_LONG).show()
+                        rescan()
+                    }
+                }
+            }
+            .setNegativeButton("إلغاء", null)
+            .show()
     }
 
     private fun titleCard(t: DiscTitle, index: Int): View {
@@ -282,6 +318,11 @@ class MainActivity : Activity() {
             Thread.sleep(1000)
         }
         if (destroyed || gen != generation) return
+
+        DiscSession.rpc = s.rpcState()
+        DiscSession.discRegions = s.discRegions()
+        DLog.add("drive: ${s.vendor} ${s.product}, ${DiscSession.rpc ?: "no RPC info"}")
+        DLog.add("disc regions: ${DiscSession.discRegions}")
 
         setStatus("🔓", "جاري فتح القرص…", "التعرف على القرص وفك حماية الأفلام الأصلية.", true)
         if (!DvdNative.nativeOpen(s)) {

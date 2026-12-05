@@ -2,6 +2,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <android/log.h>
+#include <pthread.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <unistd.h>
 #include <dvdcss/dvdcss.h>
 
 #include "dvdglue.h"
@@ -14,6 +18,60 @@ static jmethodID m_cmd;
 static jmethodID m_read;
 static dvdcss_t  g_h;
 static int       g_key_start = -1;
+
+static jclass    g_log_cls;
+static jmethodID m_log;
+static int       g_capture;
+
+static JNIEnv *env_get(void);
+
+/* libdvdcss reports through stderr: pipe it into the in-app log. */
+static void *stderr_thread(void *arg)
+{
+    int fd = (int)(intptr_t)arg;
+    JNIEnv *e = NULL;
+    (*g_vm)->AttachCurrentThread(g_vm, &e, NULL);
+    char buf[512], line[512];
+    int ll = 0;
+    ssize_t n;
+    while ((n = read(fd, buf, sizeof(buf))) > 0) {
+        for (ssize_t i = 0; i < n; i++) {
+            char ch = buf[i];
+            if (ch == '\n' || ll == (int)sizeof(line) - 1) {
+                line[ll] = 0;
+                if (ll > 0) {
+                    for (int k = 0; k < ll; k++) if ((unsigned char)line[k] >= 0x80) line[k] = '?';
+                    jstring js = (*e)->NewStringUTF(e, line);
+                    (*e)->CallStaticVoidMethod(e, g_log_cls, m_log, js);
+                    if ((*e)->ExceptionCheck(e)) (*e)->ExceptionClear(e);
+                    (*e)->DeleteLocalRef(e, js);
+                }
+                ll = 0;
+            } else if (ch != '\r') {
+                line[ll++] = ch;
+            }
+        }
+    }
+    return NULL;
+}
+
+static void start_capture(JNIEnv *env)
+{
+    if (g_capture) return;
+    jclass c = (*env)->FindClass(env, "com/cruyfford/discplayer/DLog");
+    if (!c) { (*env)->ExceptionClear(env); return; }
+    g_log_cls = (*env)->NewGlobalRef(env, c);
+    m_log = (*env)->GetStaticMethodID(env, c, "fromNative", "(Ljava/lang/String;)V");
+    if (!m_log) { (*env)->ExceptionClear(env); return; }
+    int p[2];
+    if (pipe(p) != 0) return;
+    dup2(p[1], 2);
+    setvbuf(stderr, NULL, _IONBF, 0);
+    pthread_t t;
+    pthread_create(&t, NULL, stderr_thread, (void *)(intptr_t)p[0]);
+    pthread_detach(t);
+    g_capture = 1;
+}
 
 static JNIEnv *env_get(void)
 {
@@ -80,7 +138,8 @@ Java_com_cruyfford_discplayer_DvdNative_nativeOpen(JNIEnv *env, jclass cls, jobj
 
     dvdglue_set_callbacks(cb_scsi, cb_read);
     setenv("DVDCSS_CACHE", "off", 1);
-    setenv("DVDCSS_VERBOSE", "0", 1);
+    setenv("DVDCSS_VERBOSE", "2", 1);
+    start_capture(env);
     g_key_start = -1;
     g_h = dvdcss_open(DVDGLUE_DEVICE);
     LOGI("dvdcss_open -> %p scrambled=%d", (void *)g_h, g_h ? dvdcss_is_scrambled(g_h) : -1);

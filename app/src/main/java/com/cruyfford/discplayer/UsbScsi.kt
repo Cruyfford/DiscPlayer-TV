@@ -174,6 +174,7 @@ class UsbScsi private constructor(
     fun scsiCmd(cdb: ByteArray, buf: ByteArray?, len: Int, dir: Int): Int {
         var r = command(cdb, buf, 0, len, dir)
         if (r == CHECK && sense[0] == 6) r = command(cdb, buf, 0, len, dir) // unit attention
+        if (r != OK) DLog.add("cmd %02X fmt %02X failed: %s".format(cdb[0].toInt() and 0xFF, cdb.getOrElse(10) { 0 }.toInt() and 0xFF, senseText()))
         return if (r == OK) 0 else -1
     }
 
@@ -186,6 +187,8 @@ class UsbScsi private constructor(
             val n = minOf(READ_BATCH, count - done)
             if (read10(lba + done, n, out, done * 2048)) { done += n; continue }
             if (sense.all { it == 0 } && ++transportErrors >= 3) return if (done > 0) done else -1
+            DLog.readErrors++
+            DLog.add("read ${lba + done} x$n failed: ${senseText()}")
             // Retry sector by sector, zero-filling the bad ones (damaged or protected discs).
             for (i in 0 until n) {
                 val o = (done + i) * 2048
@@ -207,6 +210,51 @@ class UsbScsi private constructor(
         var r = command(cdb, out, off, count * 2048, DIR_IN)
         if (r == CHECK && (sense[0] == 6 || sense[0] == 2)) r = command(cdb, out, off, count * 2048, DIR_IN)
         return r == OK
+    }
+
+    fun senseText(): String =
+        if (sense.all { it == 0 }) "USB transport error"
+        else "sense %X/%02X/%02X".format(sense[0], sense[1], sense[2])
+
+    // ------------------------------------------------------ DVD region (RPC)
+
+    class Rpc(val type: Int, val changesLeft: Int, val regionMask: Int, val rpc2: Boolean) {
+        /** Region number the drive is locked to, or 0 when not set. */
+        val region: Int get() {
+            val allowed = (0 until 8).filter { (regionMask shr it) and 1 == 0 }
+            return if (allowed.size == 1) allowed[0] + 1 else 0
+        }
+        val unset: Boolean get() = rpc2 && (type == 0 || regionMask == 0xFF)
+        override fun toString() = "RPC${if (rpc2) "-II" else "-I"} type=$type changes=$changesLeft mask=%02X region=$region".format(regionMask)
+    }
+
+    /** REPORT KEY format 8. Null when the drive has no region control (RPC-1). */
+    fun rpcState(): Rpc? {
+        val buf = ByteArray(8)
+        val cdb = byteArrayOf(0xA4.toByte(), 0, 0, 0, 0, 0, 0, 0, 0, 8, 0x08, 0)
+        if (command(cdb, buf, 0, 8, DIR_IN) != OK) return null
+        val b4 = buf[4].toInt() and 0xFF
+        return Rpc((b4 ushr 6) and 3, b4 and 7, buf[5].toInt() and 0xFF, buf[6].toInt() == 1)
+    }
+
+    /** Regions the inserted disc may be played in (from READ DVD STRUCTURE, copyright info). */
+    fun discRegions(): List<Int> {
+        val buf = ByteArray(8)
+        val cdb = byteArrayOf(0xAD.toByte(), 0, 0, 0, 0, 0, 0, 0x01, 0, 8, 0, 0)
+        if (command(cdb, buf, 0, 8, DIR_IN) != OK) return emptyList()
+        val rmi = buf[5].toInt() and 0xFF
+        return (0 until 8).filter { (rmi shr it) and 1 == 0 }.map { it + 1 }
+    }
+
+    /** SEND KEY format 6: sets the drive region. Uses one of the drive's limited changes. */
+    fun setRegion(region: Int): Boolean {
+        val buf = ByteArray(8)
+        buf[1] = 6
+        buf[4] = (0xFF xor (1 shl (region - 1))).toByte()
+        val cdb = byteArrayOf(0xA3.toByte(), 0, 0, 0, 0, 0, 0, 0, 0, 8, 0x06, 0)
+        val ok = command(cdb, buf, 0, 8, DIR_OUT) == OK
+        DLog.add("set region $region -> ${if (ok) "OK" else senseText()}")
+        return ok
     }
 
     // -------------------------------------------------------- drive state

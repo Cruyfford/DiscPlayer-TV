@@ -37,12 +37,15 @@ class PlayerActivity : Activity() {
     private lateinit var timeTotal: TextView
     private lateinit var stateIcon: TextView
     private lateinit var loading: LinearLayout
+    private lateinit var loadingStats: TextView
+    private lateinit var loadingLog: TextView
+    private val startedAt = System.currentTimeMillis()
     private lateinit var hint: TextView
 
     private val handler = Handler(Looper.getMainLooper())
     private val hideOverlay = Runnable { overlay.animate().alpha(0f).setDuration(300).withEndAction { overlay.visibility = View.GONE }.start() }
     private val ticker = object : Runnable {
-        override fun run() { updateProgress(); handler.postDelayed(this, 500) }
+        override fun run() { updateProgress(); updateLoading(); handler.postDelayed(this, 500) }
     }
     private var autoSubsDone = false
 
@@ -61,6 +64,9 @@ class PlayerActivity : Activity() {
         buildOverlay(root)
         setContentView(root)
 
+        DLog.bytesServed = 0
+        DLog.readErrors = 0
+        DLog.add("player: VTS ${t.vts}, ${t.extents.size} VOB, ${t.totalSectors} sectors, key @${t.keyStart}")
         libVlc = LibVLC(this, arrayListOf("--network-caching=3000", "--http-reconnect", "--audio-time-stretch"))
         player = MediaPlayer(libVlc)
         player.attachViews(videoLayout, null, true, false)
@@ -75,6 +81,7 @@ class PlayerActivity : Activity() {
                 MediaPlayer.Event.Buffering -> loading.visibility = if (e.buffering < 100f) View.VISIBLE else View.GONE
                 MediaPlayer.Event.EndReached -> finish()
                 MediaPlayer.Event.EncounteredError -> {
+                    DLog.add("VLC: EncounteredError")
                     Toast.makeText(this, "تعذّر تشغيل الفيلم", Toast.LENGTH_LONG).show()
                     finish()
                 }
@@ -93,13 +100,23 @@ class PlayerActivity : Activity() {
 
     private fun buildOverlay(root: FrameLayout) {
         val c = this
+        loadingStats = Ui.text(c, "", 15f, Ui.SUB).apply { gravity = Gravity.CENTER }
+        loadingLog = Ui.text(c, "", 12f, Ui.SUB).apply {
+            typeface = android.graphics.Typeface.MONOSPACE
+            textDirection = View.TEXT_DIRECTION_LTR
+            gravity = Gravity.START
+        }
         loading = LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(Ui.dp(c, 40), 0, Ui.dp(c, 40), 0)
             addView(ProgressBar(c).apply { isIndeterminate = true }, LinearLayout.LayoutParams(Ui.dp(c, 64), Ui.dp(c, 64)))
-            addView(Ui.text(c, "جاري تحميل الفيلم…", 18f, Ui.TEXT).apply { setPadding(0, Ui.dp(c, 12), 0, 0) })
+            addView(Ui.text(c, "جاري تحميل الفيلم…", 20f, Ui.TEXT, true).apply { gravity = Gravity.CENTER; setPadding(0, Ui.dp(c, 12), 0, Ui.dp(c, 6)) },
+                LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(loadingStats, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(loadingLog, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = Ui.dp(c, 16) })
         }
-        root.addView(loading, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
+        root.addView(loading, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.CENTER))
 
         overlay = LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL
@@ -160,6 +177,14 @@ class PlayerActivity : Activity() {
         progress.progress = if (len > 0) (now * 1000 / len).toInt().coerceIn(0, 1000) else (player.position * 1000).toInt()
         timeNow.text = Ui.formatTime(now)
         timeTotal.text = Ui.formatTime(len)
+    }
+
+    private fun updateLoading() {
+        if (loading.visibility != View.VISIBLE) return
+        val secs = (System.currentTimeMillis() - startedAt) / 1000
+        loadingStats.text = "مقروء: %.1f MB  ·  أخطاء قراءة: %d  ·  آخر قراءة: %d ms  ·  %d ث".format(
+            DLog.bytesServed / 1048576.0, DLog.readErrors, DLog.lastReadMs, secs)
+        loadingLog.text = DLog.tail(8).joinToString("\n")
     }
 
     private fun seekBy(deltaMs: Long) {

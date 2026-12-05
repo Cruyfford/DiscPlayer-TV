@@ -1,6 +1,5 @@
 package com.cruyfford.discplayer
 
-import android.util.Log
 import java.io.BufferedOutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -77,6 +76,7 @@ class DiscServer : Thread("DiscServer") {
         out.write(header.toString().toByteArray())
         if (method.equals("HEAD", true)) { out.flush(); return }
 
+        DLog.add("play VTS ${title.vts}: bytes $start-$end")
         val buf = ByteArray(32 * 2048)
         var pos = start
         while (pos <= end) {
@@ -85,10 +85,14 @@ class DiscServer : Thread("DiscServer") {
             val (lba, leftInExtent) = locate(title, sector) ?: break
             val needed = (end - sector * 2048) / 2048 + 1
             val n = minOf(32L, leftInExtent, needed).toInt()
+            val t0 = System.currentTimeMillis()
             val got = DiscSession.read(lba, n, buf, title.keyStart)
-            if (got <= 0) { Log.w("DiscServer", "read failed at $lba"); break }
+            DLog.lastReadMs = System.currentTimeMillis() - t0
+            if (DLog.lastReadMs > 3000) DLog.add("slow read at $lba: ${DLog.lastReadMs} ms")
+            if (got <= 0) { DLog.add("read failed at $lba: ${DvdNative.nativeError()}"); break }
             val bytes = minOf(got * 2048L - within, end + 1 - pos).toInt()
             out.write(buf, within, bytes)
+            DLog.bytesServed += bytes
             pos += bytes
         }
         out.flush()

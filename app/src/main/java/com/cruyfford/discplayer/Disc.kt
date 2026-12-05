@@ -24,6 +24,16 @@ object DiscSession {
     @Volatile var label: String = ""
     @Volatile var server: DiscServer? = null
     @Volatile var encrypted = false
+    @Volatile var rpc: UsbScsi.Rpc? = null
+    @Volatile var discRegions: List<Int> = emptyList()
+
+    /** Drive region missing or not matching the disc: the drive will refuse protected sectors. */
+    val regionProblem: Boolean get() {
+        val r = rpc ?: return false
+        if (!r.rpc2) return false
+        if (r.unset) return true
+        return discRegions.isNotEmpty() && discRegions.size < 8 && r.region !in discRegions
+    }
     private val lock = Any()
 
     val ready get() = scsi != null && titles.isNotEmpty() && server != null
