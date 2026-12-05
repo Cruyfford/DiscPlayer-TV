@@ -178,38 +178,57 @@ class UsbScsi private constructor(
         return if (r == OK) 0 else -1
     }
 
-    /** Raw sector read for libdvdcss. Unreadable sectors are returned as zeros. */
+    /** Raw sector read for libdvdcss. Unreadable sectors are returned as zeros, quickly. */
     @Suppress("unused")
     fun readRaw(lba: Long, count: Int, out: ByteArray): Int {
         var done = 0
         var transportErrors = 0
         while (done < count) {
             val n = minOf(READ_BATCH, count - done)
+            if (badChunks.contains(lba + done)) {
+                java.util.Arrays.fill(out, done * 2048, (done + n) * 2048, 0); done += n; continue
+            }
             if (read10(lba + done, n, out, done * 2048)) { done += n; continue }
             if (sense.all { it == 0 } && ++transportErrors >= 3) return if (done > 0) done else -1
             DLog.readErrors++
             DLog.add("read ${lba + done} x$n failed: ${senseText()}")
-            // Retry sector by sector, zero-filling the bad ones (damaged or protected discs).
-            for (i in 0 until n) {
-                val o = (done + i) * 2048
-                if (!read10(lba + done + i, 1, out, o) && !read10(lba + done + i, 1, out, o)) {
-                    java.util.Arrays.fill(out, o, o + 2048, 0)
-                }
+            if (!read10(lba + done, n, out, done * 2048)) {
+                // Damaged or protected area: skip it (zeros) instead of stalling playback.
+                badChunks.add(lba + done)
+                java.util.Arrays.fill(out, done * 2048, (done + n) * 2048, 0)
+                DLog.add("skipped unreadable sectors ${lba + done}..${lba + done + n - 1}")
             }
             done += n
         }
         return done
     }
 
-    private fun read10(lba: Long, count: Int, out: ByteArray, off: Int): Boolean {
+    private val badChunks = HashSet<Long>()
+
+    private fun read10(lba: Long, count: Int, out: ByteArray, off: Int, timeoutMs: Int = 30000): Boolean {
         val l = lba.toInt()
         val cdb = byteArrayOf(
             0x28, 0, (l ushr 24).toByte(), (l ushr 16).toByte(), (l ushr 8).toByte(), l.toByte(),
             0, (count ushr 8).toByte(), count.toByte(), 0
         )
-        var r = command(cdb, out, off, count * 2048, DIR_IN)
-        if (r == CHECK && (sense[0] == 6 || sense[0] == 2)) r = command(cdb, out, off, count * 2048, DIR_IN)
-        return r == OK
+        return command(cdb, out, off, count * 2048, DIR_IN, timeoutMs) == OK
+    }
+
+    /**
+     * Asks the drive to spin at about DVD 4x. Plenty for video, quieter, and far more
+     * reliable on a TV USB port with limited power. Best effort: ignored if unsupported.
+     */
+    fun limitSpeed(kbPerSec: Int = 5540) {
+        val desc = ByteArray(28)
+        fun put(o: Int, v: Int) { desc[o] = (v ushr 24).toByte(); desc[o + 1] = (v ushr 16).toByte(); desc[o + 2] = (v ushr 8).toByte(); desc[o + 3] = v.toByte() }
+        put(8, -1)              // end LBA
+        put(12, kbPerSec); put(16, 1000)  // read size (kB) per read time (ms)
+        put(20, kbPerSec); put(24, 1000)
+        val streaming = byteArrayOf(0xB6.toByte(), 0, 0, 0, 0, 0, 0, 0, 0, 0, 28, 0)
+        val r1 = command(streaming, desc, 0, 28, DIR_OUT, 5000)
+        val sp = byteArrayOf(0xBB.toByte(), 0, (kbPerSec ushr 8).toByte(), kbPerSec.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0, 0, 0, 0, 0, 0)
+        val r2 = command(sp, null, 0, 0, DIR_NONE, 5000)
+        DLog.add("speed limit ${kbPerSec}kB/s: streaming=${r1 == OK} cdspeed=${r2 == OK}")
     }
 
     fun senseText(): String =

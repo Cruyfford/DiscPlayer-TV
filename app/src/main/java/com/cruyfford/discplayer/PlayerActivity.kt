@@ -52,8 +52,8 @@ class PlayerActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        val vts = intent.getIntExtra(EXTRA_VTS, -1)
-        val t = DiscSession.titles.firstOrNull { it.vts == vts }
+        val id = intent.getIntExtra(EXTRA_VTS, -1)
+        val t = DiscSession.titles.firstOrNull { it.id == id }
         val server = DiscSession.server
         if (t == null || server == null) { finish(); return }
         title = t
@@ -66,7 +66,7 @@ class PlayerActivity : Activity() {
 
         DLog.bytesServed = 0
         DLog.readErrors = 0
-        DLog.add("player: VTS ${t.vts}, ${t.extents.size} VOB, ${t.totalSectors} sectors, key @${t.keyStart}")
+        DLog.add("player: #${t.id} VTS ${t.vts} PGC ${t.pgc}, ${t.extents.size} ranges, ${t.totalSectors} sectors, key @${t.keyStart}")
         libVlc = LibVLC(this, arrayListOf("--network-caching=3000", "--http-reconnect", "--audio-time-stretch"))
         player = MediaPlayer(libVlc)
         player.attachViews(videoLayout, null, true, false)

@@ -16,7 +16,7 @@ class DiscServer : Thread("DiscServer") {
 
     init { isDaemon = true }
 
-    fun urlFor(t: DiscTitle) = "http://127.0.0.1:$port/vts/${t.vts}.vob"
+    fun urlFor(t: DiscTitle) = "http://127.0.0.1:$port/t/${t.id}.vob"
 
     override fun run() {
         while (!socket.isClosed) {
@@ -42,8 +42,8 @@ class DiscServer : Thread("DiscServer") {
         val path = parts.getOrNull(1) ?: return
         val out = BufferedOutputStream(c.getOutputStream(), 256 * 1024)
 
-        val vts = Regex("/vts/(\\d+)\\.vob").find(path)?.groupValues?.get(1)?.toIntOrNull()
-        val title = DiscSession.titles.firstOrNull { it.vts == vts }
+        val id = Regex("/t/(\\d+)\\.vob").find(path)?.groupValues?.get(1)?.toIntOrNull()
+        val title = DiscSession.titles.firstOrNull { it.id == id }
         if (title == null) {
             out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
             out.flush(); return
@@ -76,7 +76,7 @@ class DiscServer : Thread("DiscServer") {
         out.write(header.toString().toByteArray())
         if (method.equals("HEAD", true)) { out.flush(); return }
 
-        DLog.add("play VTS ${title.vts}: bytes $start-$end")
+        DLog.add("serve #${title.id} (VTS ${title.vts} PGC ${title.pgc}): bytes $start-$end")
         val buf = ByteArray(32 * 2048)
         var pos = start
         while (pos <= end) {

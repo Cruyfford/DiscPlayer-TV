@@ -411,7 +411,7 @@ class MainActivity : Activity() {
 
     private fun play(t: DiscTitle) {
         if (DiscSession.server == null) return
-        startActivity(Intent(this, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_VTS, t.vts))
+        startActivity(Intent(this, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_VTS, t.id))
     }
 
     /** Sample disc used only for screenshots (adb: --ez demo true). */
@@ -425,6 +425,7 @@ class MainActivity : Activity() {
             DiscTitle(4, listOf(Extent(0, 40_000)), 154_000, listOf("الإنجليزية · AC3 · ستيريو"), emptyList()),
             DiscTitle(5, listOf(Extent(0, 90_000)), 312_000, listOf("الإنجليزية · AC3 · ستيريو"), emptyList()),
         )
+        DiscSession.titles.forEachIndexed { i, t -> t.id = i + 1 }
         showTitles()
     }
 
@@ -488,6 +489,7 @@ class MainActivity : Activity() {
         DLog.add("drive: ${s.vendor} ${s.product}, ${DiscSession.rpc ?: "no RPC info"}")
         DLog.add("disc regions: ${DiscSession.discRegions}")
 
+        s.limitSpeed()
         setStatus("🔓", "جاري فتح القرص…", "التعرف على القرص وفك حماية الأفلام الأصلية.", true)
         if (!DvdNative.nativeOpen(s)) {
             setStatus("⚠️", "تعذّر فتح القرص", DvdNative.nativeError(), false)

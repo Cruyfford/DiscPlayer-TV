@@ -4,23 +4,33 @@ import java.nio.charset.Charset
 
 data class Extent(val lba: Long, val sectors: Long)
 
+/**
+ * One playable program: the cells of a PGC, in play order, as disc sector ranges.
+ * Following the cells (like a real DVD player) skips dummy/unreadable areas of the VOB files.
+ */
 data class DiscTitle(
     val vts: Int,
     val extents: List<Extent>,
     val durationMs: Long,
     val audio: List<String>,
     val subs: List<String>,
+    /** First sector of the VTS title VOBs: where the CSS title key is fetched. */
+    val keyLba: Long = extents.first().lba,
+    val pgc: Int = 0,
 ) {
     val totalSectors: Long get() = extents.sumOf { it.sectors }
     val sizeBytes: Long get() = totalSectors * 2048
-    val keyStart: Int get() = extents.first().lba.toInt()
+    val keyStart: Int get() = keyLba.toInt()
+    var id = 0
     var isMain = false
+    var playAll = false
     /** Episode number on a series disc, 0 otherwise. */
     var episode = 0
     val displayName: String get() = when {
         episode > 0 -> "الحلقة $episode"
+        playAll -> "تشغيل الكل"
         isMain -> "الفيلم الرئيسي"
-        else -> "عنوان $vts"
+        else -> "عنوان $id"
     }
 }
 
@@ -110,27 +120,63 @@ object DiscParser {
             groups.getOrPut(m.groupValues[1].toInt()) { mutableListOf() }.add(part to f)
         }
 
-        val titles = groups.toSortedMap().mapNotNull { (vts, parts) ->
-            val extents = parts.sortedBy { it.first }
+        val candidates = ArrayList<DiscTitle>()
+        for ((vts, parts) in groups.toSortedMap()) {
+            val vobExtents = parts.sortedBy { it.first }
                 .map { Extent(it.second.lba, (it.second.size + 2047) / 2048) }
                 .filter { it.sectors > 0 }
-            if (extents.isEmpty()) return@mapNotNull null
             val ifo = files.firstOrNull { it.name.equals("VTS_%02d_0.IFO".f(vts), true) }
-            val info = ifo?.let { runCatching { parseIfo(it) }.getOrNull() }
-            DiscTitle(vts, extents, info?.durationMs ?: 0, info?.audio ?: emptyList(), info?.subs ?: emptyList())
+            val info = ifo?.let { e -> runCatching { parseIfo(e) }.onFailure { DLog.add("IFO $vts: $it") }.getOrNull() }
+            if (info != null && info.pgcs.isNotEmpty()) {
+                val vtsStart = if (info.vobOffset > 0) ifo!!.lba + info.vobOffset else vobExtents.firstOrNull()?.lba ?: continue
+                for (p in info.pgcs) {
+                    val ext = mergeExtents(p.cells.map { Extent(vtsStart + it.first, it.second) })
+                    if (ext.isEmpty() || p.durationMs < 60_000) continue
+                    candidates += DiscTitle(vts, ext, p.durationMs, info.audio, info.subs, vtsStart, p.number)
+                }
+            } else if (vobExtents.isNotEmpty()) {
+                DLog.add("VTS $vts: no usable PGC, playing VOB files")
+                candidates += DiscTitle(vts, vobExtents, info?.durationMs ?: 0, info?.audio ?: emptyList(), info?.subs ?: emptyList())
+            }
         }
-        val main = titles.maxWithOrNull(compareBy<DiscTitle> { it.durationMs }.thenBy { it.sizeBytes })
-        val maxDur = main?.durationMs ?: 0
-        // Several titles of similar length (e.g. anime episodes) => series disc.
-        val episodes = titles.filter { maxDur > 0 && it.durationMs >= maxDur * 0.6 && it.durationMs >= 8 * 60_000 }
+        // Same cells reachable from several PGCs: keep one.
+        val unique = candidates.distinctBy { it.extents }
+        DLog.add("titles: " + unique.joinToString { "v${it.vts}p${it.pgc}:${Ui.formatTime(it.durationMs)}" })
+
+        // "Play all" PGCs: contain two or more of the other PGCs of the same VTS.
+        for (t in unique) {
+            val inside = unique.filter { o -> o !== t && o.vts == t.vts && o.durationMs < t.durationMs * 0.7 &&
+                o.extents.all { e -> t.extents.any { e.lba >= it.lba && e.lba + e.sectors <= it.lba + it.sectors } } }
+            if (inside.size >= 2) t.playAll = true
+        }
+        val pool = unique.filter { !it.playAll }
+        val playAll = unique.filter { it.playAll }
+
+        val result: List<DiscTitle>
+        val maxDur = pool.maxOfOrNull { it.durationMs } ?: 0
+        val episodes = pool.filter { maxDur > 0 && it.durationMs >= maxDur * 0.6 && it.durationMs >= 8 * 60_000 }
+            .sortedWith(compareBy({ it.vts }, { it.extents.first().lba }))
         if (episodes.size >= 3 || (episodes.size >= 2 && maxDur <= 60 * 60_000)) {
             episodes.forEachIndexed { i, t -> t.episode = i + 1 }
-            val rest = titles.filter { it.episode == 0 }.sortedByDescending { it.durationMs }
-            return label to (episodes + rest)
+            result = episodes + playAll + pool.filter { it.episode == 0 }.sortedByDescending { it.durationMs }
+        } else {
+            val main = pool.maxWithOrNull(compareBy<DiscTitle> { it.durationMs }.thenBy { it.sizeBytes }) ?: playAll.firstOrNull()
+            main?.isMain = true
+            result = listOfNotNull(main) + (pool + playAll).filter { it !== main }.sortedByDescending { it.durationMs }
         }
-        main?.isMain = true
-        val sorted = titles.sortedWith(compareByDescending<DiscTitle> { it.isMain }.thenByDescending { it.durationMs })
-        return label to sorted
+        result.forEachIndexed { i, t -> t.id = i + 1 }
+        return label to result
+    }
+
+    private fun mergeExtents(list: List<Extent>): List<Extent> {
+        val out = ArrayList<Extent>()
+        for (e in list) {
+            if (e.sectors <= 0) continue
+            val last = out.lastOrNull()
+            if (last != null && last.lba + last.sectors == e.lba) out[out.size - 1] = Extent(last.lba, last.sectors + e.sectors)
+            else out += e
+        }
+        return out
     }
 
     private fun listDir(lba: Long, size: Long): List<Entry> {
@@ -158,7 +204,8 @@ object DiscParser {
         return out
     }
 
-    private class IfoInfo(val durationMs: Long, val audio: List<String>, val subs: List<String>)
+    private class Pgc(val number: Int, val durationMs: Long, val cells: List<Pair<Long, Long>>)
+    private class IfoInfo(val durationMs: Long, val audio: List<String>, val subs: List<String>, val vobOffset: Long, val pgcs: List<Pgc>)
 
     private fun parseIfo(e: Entry): IfoInfo {
         val sectors = ((e.size + 2047) / 2048).toInt().coerceIn(1, 512)
@@ -187,6 +234,7 @@ object DiscParser {
         }
 
         var best = 0L
+        val pgcs = ArrayList<Pgc>()
         val pgcit = u32be(d, 0xCC).toInt() * 2048
         if (pgcit > 0 && pgcit + 8 < d.size) {
             val n = u16be(d, pgcit)
@@ -194,11 +242,29 @@ object DiscParser {
                 val srp = pgcit + 8 + i * 8
                 if (srp + 8 > d.size) break
                 val pgc = pgcit + u32be(d, srp + 4).toInt()
-                if (pgc + 8 > d.size) continue
-                best = maxOf(best, bcdTime(d, pgc + 4))
+                if (pgc + 0xEC > d.size) continue
+                val dur = bcdTime(d, pgc + 4)
+                best = maxOf(best, dur)
+                val nCells = d[pgc + 3].toInt() and 0xFF
+                val cellOff = u16be(d, pgc + 0xE8)
+                val cells = ArrayList<Pair<Long, Long>>()
+                if (cellOff > 0) {
+                    for (c in 0 until nCells) {
+                        val b = pgc + cellOff + c * 24
+                        if (b + 24 > d.size) break
+                        val cat = d[b].toInt() and 0xFF
+                        val blockMode = (cat ushr 6) and 3
+                        val blockType = (cat ushr 4) and 3
+                        if (blockType == 1 && blockMode >= 2) continue // other camera angles
+                        val first = u32be(d, b + 8)
+                        val last = u32be(d, b + 20)
+                        if (last >= first) cells += first to (last - first + 1)
+                    }
+                }
+                if (cells.isNotEmpty()) pgcs += Pgc(i + 1, dur, cells)
             }
         }
-        return IfoInfo(best, audio, subs)
+        return IfoInfo(best, audio, subs, u32be(d, 0xC4), pgcs)
     }
 
     private fun bcd(b: Byte): Int { val v = b.toInt() and 0xFF; return (v ushr 4) * 10 + (v and 0x0F) }
